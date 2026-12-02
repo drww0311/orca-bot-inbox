@@ -182,3 +182,30 @@ test('the English header counts with plurals, and the folds and snoozes read in 
     )
   })
 })
+
+test('the Japanese header, groups, PR labels and snooze choices read in Japanese', async () => {
+  await inLanguage('ja', () => {
+    const view = buildView(sample, chosen)
+    assert.equal(view.headline, '要対応 3件（2つのBot）')
+    assert.equal(view.since, '最も古い待機は11/17から。')
+    assert.equal(buildView(board([item({ number: 1, createdAt: NOW - 3 * DAY })]), chosen).headline, '要対応 1件')
+    assert.equal(buildView(sample, { ...chosen, bot: 'Release Manager' }).headline, 'Release Manager: 要対応 2件')
+    assert.deepEqual(
+      view.groups.map((group) => group.label),
+      ['要対応', '進行中', '待機中']
+    )
+    assert.equal(moreLabel(3), 'ほか 3件を表示')
+    assert.equal(
+      prSummary({ repo: 'a/b', number: 1, url: 'u', title: null, state: 'open', checks: 'failure' }).label,
+      'チェック失敗'
+    )
+    const sunday = new Date(2026, 10, 29, 15).getTime()
+    assert.deepEqual(
+      snoozeChoices(sunday).map((choice) => [choice.label, choice.name, choice.when]),
+      [
+        ['明日', '11月30日(月) 9:00までスヌーズ', '11/30(月) 9:00'],
+        ['1週間後', '12月6日(日) 9:00までスヌーズ', '12/6(日) 9:00']
+      ]
+    )
+  })
+})

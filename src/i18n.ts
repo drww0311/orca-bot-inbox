@@ -1,8 +1,8 @@
-// Every string the plugin shows or sends, in English and French. The worker and the panel both read
-// it, so it imports nothing: the panel loads modules without an extension, the worker with `.ts`.
+// Every string the plugin shows or sends, in English, French and Japanese. The worker and the panel
+// both read it, so it imports nothing: the panel loads modules without an extension, the worker with `.ts`.
 import type { ItemStatus } from './protocol'
 
-export type Language = 'en' | 'fr'
+export type Language = 'en' | 'fr' | 'ja'
 
 type Host = {
   document?: unknown
@@ -10,7 +10,15 @@ type Host = {
   process?: { env?: Record<string, string | undefined> }
 }
 
-/** The machine's language: the panel asks its page, the worker its runtime, then `LANG`. French or English. */
+/** Maps a BCP-47 or POSIX locale tag to a supported language. */
+export function languageFromLocale(locale: string): Language {
+  const lower = locale.toLowerCase()
+  if (lower.startsWith('fr')) return 'fr'
+  if (lower.startsWith('ja')) return 'ja'
+  return 'en'
+}
+
+/** The machine's language: the panel asks its page, the worker its runtime, then `LANG`. */
 export function detectLanguage(): Language {
   const host = globalThis as Host
   let locale = ''
@@ -21,9 +29,10 @@ export function detectLanguage(): Language {
     } catch {
       locale = ''
     }
-    if (!locale || locale === 'und') locale = host.process?.env?.LANG ?? ''
+    if (!locale || locale === 'und')
+      locale = host.process?.env?.LC_ALL ?? host.process?.env?.LC_MESSAGES ?? host.process?.env?.LANG ?? ''
   }
-  return locale.toLowerCase().startsWith('fr') ? 'fr' : 'en'
+  return languageFromLocale(locale)
 }
 
 let current: Language = detectLanguage()
@@ -32,7 +41,7 @@ export const language = (): Language => current
 
 /** The language the person picked in the plugin's settings, or the machine's when they left it on auto. */
 export function resolveLanguage(setting: unknown): Language {
-  return setting === 'en' || setting === 'fr' ? setting : detectLanguage()
+  return setting === 'en' || setting === 'fr' || setting === 'ja' ? setting : detectLanguage()
 }
 
 /** Set from the plugin's Language setting, and by tests so they do not depend on the machine. */
@@ -400,4 +409,176 @@ const fr: Strings = {
 }
 
 /** The strings of the language in use, read at each call so a test can switch it. */
-export const t = (): Strings => (current === 'fr' ? fr : en)
+const jaDate = (at: number, options: Intl.DateTimeFormatOptions) => new Date(at).toLocaleDateString('ja-JP', options)
+const jaShortDate = (at: number) => jaDate(at, { month: 'numeric', day: 'numeric' })
+
+const ja: Strings = {
+  locale: 'ja-JP',
+  status: {
+    needs_you: '要対応',
+    in_progress: '進行中',
+    waiting: '待機中',
+    planned: '予定',
+    done: '完了',
+    canceled: 'キャンセル'
+  },
+  snoozedGroup: 'スヌーズ中',
+
+  age: (count, unit) => `${count}${{ minute: '分', hour: '時間', day: '日' }[unit]}`,
+  shortDate: jaShortDate,
+  dayLabel: (at) => jaDate(at, { month: 'numeric', day: 'numeric', weekday: 'short' }),
+  time: (at) => new Date(at).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }),
+
+  deadlineOn: (_token, at) => jaShortDate(at),
+  overdueSince: (_token, at) => `期限超過 ${jaShortDate(at)}`,
+  dueToday: '今日',
+  relativeDay: (day) =>
+    typeof day === 'number'
+      ? ['日曜日', '月曜日', '火曜日', '水曜日', '木曜日', '金曜日', '土曜日'][day]!
+      : { today: '今日', tonight: '今夜', tomorrow: '明日' }[day],
+
+  needYou: (count) => `要対応 ${count}件`,
+  acrossBots: (count) => `（${count}つのBot）`,
+  forBot: (bot, text) => `${bot}: ${text}`,
+  oldestFor: (age) => `最も古い待機は${age}前から。`,
+  oldestSince: (date) => `最も古い待機は${date}から。`,
+  waitsOn: (note) => `待機中: ${note}`,
+  more: (hidden) => `ほか ${hidden}件を表示`,
+  pr: {
+    failing: 'チェック失敗',
+    running: 'チェック中',
+    passed: 'チェック通過',
+    open: 'オープン',
+    draft: 'ドラフト',
+    merged: 'マージ済み',
+    closed: 'クローズ'
+  },
+  snooze: {
+    tomorrow: '明日',
+    monday: '月曜日',
+    week: '1週間後',
+    name: (day) => `${jaDate(day, { month: 'long', day: 'numeric', weekday: 'short' })} 9:00までスヌーズ`,
+    when: (day) => `${jaDate(day, { month: 'numeric', day: 'numeric', weekday: 'short' })} 9:00`
+  },
+
+  cutAt: (count) => `${count}件で打ち切り`,
+  answerBody: (number, title, answers) =>
+    [
+      `Bot Inboxパネルから送信された、項目 ${number}「${title}」に対するオーナーの回答です。`,
+      '',
+      ...answers.map((answer) =>
+        answers.length > 1
+          ? `- ${answer.question}\n  回答: ${answer.reply}`
+          : `質問: ${answer.question}\n回答: ${answer.reply}`
+      ),
+      '',
+      `この回答に沿って作業を続け、このチャットで返信するか、orca bot item comment または set で項目 ${number} を更新してください。`
+    ].join('\n'),
+  answerSubject: (number) => `項目 ${number} への回答`,
+  pickAnAnswer: '回答を選択または入力してください',
+  noLongerNeedsYou: 'この項目はすでに回答待ちではありません',
+  alreadyAnswered: (bot) => `回答済みです（${bot}はまだ確認していません）`,
+  chatGone: 'このチャットは現在 Orca で開かれていません',
+  readingYourAnswer: (bot, time) => `${time}に送信した回答を${bot}が確認するのを待っています`,
+  unreadable: (bots) => (bots.length === 1 ? `${bots[0]}を読み取れません` : `${bots.length}つのBotを読み取れません`),
+  tooltipNothing: (missing) => `Bot Inbox: 対応待ちはありません${missing}`,
+  tooltipWaiting: (cards, bots, missing) => `Bot Inbox: ${cards}${bots}${missing}`,
+  tooltipFailed: (reason) => `Bot Inbox: Botを読み取れませんでした（${reason}）`,
+  notifyOne: (bot) => `${bot}が回答を待っています`,
+  notifyMany: (count) => `新しく${count}件の要対応があります`,
+
+  fields: { title: 'タイトル', description: '説明', doneMeans: '完了条件', status: 'ステータス' },
+  movedAfterAnswer: (to) => `回答後に「${to}」へ移動`,
+  moved: (to) => `「${to}」へ移動`,
+  created: '項目を作成',
+  editedFields: (fields) => `編集: ${fields}`,
+  edited: '編集',
+
+  panel: {
+    title: 'Bot Inbox',
+    filterByBot: 'Botで絞り込み',
+    all: 'すべて',
+    botTitle: (bot, needsYou, open) => `${bot}: ${needsYou ? `要対応 ${needsYou}件、` : ''}オープン ${open}件`,
+    botLabel: (bot, needsYou) => `${bot}${needsYou ? `、要対応 ${needsYou}件` : ''}`,
+    linkedPrs: '関連プルリクエスト',
+    openPr: (ref, state) => `GitHubでプルリクエスト ${ref} を開く${state ? `（${state}）` : ''}`,
+    snoozedBringBack: (day) => `${day}までスヌーズ中 · 解除`,
+    snoozedInOrca: (day) => `Orcaで${day}までスヌーズ中`,
+    snoozedUntil: (day) => `${day}までスヌーズ`,
+    snooze: 'スヌーズ',
+    snoozeMenu: 'スヌーズ期限を選択',
+    waitLine: {
+      needsYou: 'が回答を待っています',
+      answered: 'は回答を受け取りましたが未読です',
+      waiting: 'は待機中です',
+      working: 'が作業中です',
+      planned: 'が予定しています'
+    },
+    notSent: '回答を送信できませんでした',
+    send: (reply) => (reply ? `「${reply}」を送信` : '回答を送信'),
+    sending: '送信中…',
+    openChatOf: (bot) => `${bot}のチャットを開く`,
+    openChat: 'チャットを開く',
+    sentTo: (bot) => `${bot}に送信しました。作業を再開します。`,
+    loadingItem: '項目を読み込んでいます',
+    unreadableContent: (reason) => `項目を読み取れませんでした: ${reason}`,
+    botAsks: 'Botからの質問',
+    itemStands: '項目の状況',
+    suggested: '回答候補',
+    recommended: '推奨',
+    moreReplies: (count) => `チャットにほか${count}件の候補があります`,
+    ownAnswer: 'または自由入力で回答',
+    yourAnswer: 'あなたの回答',
+    writeOwn: 'または回答を入力…',
+    write: '回答を入力…',
+    freeAnswer: '自由回答はチャットで行ってください',
+    moreQuestions: (count) => `チャットにほか${count}件の質問があります`,
+    showLess: '折りたたむ',
+    readMore: '続きを読む',
+    details: '詳細',
+    history: '履歴',
+    older: (count) => `さらに${count}件を表示`,
+    you: 'あなた',
+    newSince: '前回の確認以降の新着',
+    newPrefix: '新着、',
+    prOf: (ref, label) => `${ref}: ${label}`,
+    undoTitle: (reply) => `「${reply}」の送信を取り消す（4秒）`,
+    undoLabel: (reply) => `「${reply}」の送信を取り消す`,
+    undo: '取り消す',
+    sendingNow: '送信中',
+    sentShort: (bot) => `${bot}に送信済み`,
+    replyTip: (reply, bot) => `${bot}に「${reply}」と返信`,
+    replyLabel: (reply, bot) => `${bot}に「${reply}」と返信`,
+    snoozeTomorrowKey: '明日 9:00までスヌーズ (R)',
+    snoozeTomorrow: '明日 9:00までスヌーズ',
+    quickSent: (reply, bot, number, group) =>
+      `${bot}に「${reply}」を送信しました。項目 ${number} は「${group}」へ移動します。`,
+    chatNotOpened: 'チャットを開けませんでした',
+    refresh: '更新',
+    readFailed: '項目を読み取れませんでした。',
+    reading: '項目を読み込んでいます…',
+    cannotRead: '読み取り失敗',
+    nothingFor: (bot) => `${bot}: 対応待ちはありません`,
+    nothing: '対応待ちはありません',
+    unread: (count) => `未読 ${count}件`,
+    carryOn: 'Botは作業を継続しています。次の依頼が届くとここに表示されます。',
+    partial: '一部のBotを読み取れませんでした',
+    failure: (bot, reason) => `${bot}: ${reason}`,
+    refreshFailed: '最新の更新に失敗しました',
+    noneFiltered: '条件に一致する項目がありません',
+    pickOther: '別のBotを選択してください。',
+    keysTitle: 'キーボードショートカット',
+    keys: {
+      move: '次・前の項目へ移動',
+      send: '推奨の回答を送信',
+      fold: '展開・折りたたみ',
+      snooze: '明日 9:00までスヌーズ',
+      chat: 'Botのチャットを開く',
+      help: 'このヘルプを表示・非表示'
+    }
+  }
+}
+
+const TABLES: Record<Language, Strings> = { en, fr, ja }
+
+export const t = (): Strings => TABLES[current]

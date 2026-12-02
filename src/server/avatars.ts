@@ -3,13 +3,41 @@
 // gets them as data URLs and never touches the network.
 import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, posix, win32 } from 'node:path'
 
 const BOTS_DIR = join(homedir(), '.orca', 'bots')
-const APP_ASSETS = ['/Applications/Orca.app', join(homedir(), 'Applications', 'Orca.app')].map((app) =>
-  join(app, 'Contents/Resources/app.asar.unpacked/out/renderer/assets')
-)
 const MASCOT = /^mascot:([A-Z]\d)$/
+
+/** Candidate directories where Orca ships its mascot SVG assets on macOS and Windows. */
+export function appAssetDirs(
+  platform: NodeJS.Platform = process.platform,
+  env: Record<string, string | undefined> = process.env,
+  home: string = homedir(),
+  resourcesPath: string | undefined = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+): string[] {
+  const api = platform === 'win32' ? win32 : posix
+  const sub = api.join('app.asar.unpacked', 'out', 'renderer', 'assets')
+  const dirs: string[] = []
+  if (resourcesPath) dirs.push(api.join(resourcesPath, sub))
+  if (platform === 'win32') {
+    const localAppData = env.LOCALAPPDATA ?? (home ? api.join(home, 'AppData', 'Local') : '')
+    if (localAppData) dirs.push(api.join(localAppData, 'Programs', 'orca', 'resources', sub))
+    if (env.ProgramFiles) dirs.push(api.join(env.ProgramFiles, 'orca', 'resources', sub))
+    if (env['ProgramFiles(x86)']) dirs.push(api.join(env['ProgramFiles(x86)'], 'orca', 'resources', sub))
+  } else {
+    dirs.push(
+      api.join('/Applications/Orca.app/Contents/Resources', sub),
+      ...(home ? [api.join(home, 'Applications', 'Orca.app', 'Contents', 'Resources', sub)] : [])
+    )
+  }
+  const seen = new Set<string>()
+  return dirs.filter((dir) => {
+    const key = platform === 'win32' ? dir.toLowerCase() : dir
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
 
 /** The mascot id each bot named in its folder wears, keyed by bot name. */
 export async function mascotsByBot(botsDir = BOTS_DIR): Promise<Map<string, string>> {
@@ -39,9 +67,13 @@ export function mascotFile(files: readonly string[], mascot: string): string | u
 
 const cache = new Map<string, string>()
 
-export async function botAvatars(names: readonly string[]): Promise<Record<string, string>> {
-  const mascots = await mascotsByBot()
-  for (const dir of APP_ASSETS) {
+export async function botAvatars(
+  names: readonly string[],
+  botsDir = BOTS_DIR,
+  assetDirs: readonly string[] = appAssetDirs()
+): Promise<Record<string, string>> {
+  const mascots = await mascotsByBot(botsDir)
+  for (const dir of assetDirs) {
     const files = await readdir(dir).catch(() => null)
     if (!files) continue
     const avatars: Record<string, string> = {}
@@ -49,11 +81,12 @@ export async function botAvatars(names: readonly string[]): Promise<Record<strin
       const mascot = mascots.get(name)
       const file = mascot && mascotFile(files, mascot)
       if (!file) continue
-      if (!cache.has(file)) {
-        const svg = await readFile(join(dir, file))
-        cache.set(file, `data:image/svg+xml;base64,${svg.toString('base64')}`)
+      const full = join(dir, file)
+      if (!cache.has(full)) {
+        const svg = await readFile(full)
+        cache.set(full, `data:image/svg+xml;base64,${svg.toString('base64')}`)
       }
-      avatars[name] = cache.get(file)!
+      avatars[name] = cache.get(full)!
     }
     return avatars
   }

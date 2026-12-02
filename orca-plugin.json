@@ -68,12 +68,14 @@
         "enum": [
           "auto",
           "en",
-          "fr"
+          "fr",
+          "ja"
         ],
         "enumLabels": [
           "Auto (system language)",
           "English",
-          "Français"
+          "Français",
+          "日本語"
         ]
       }
     ]

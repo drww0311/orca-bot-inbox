@@ -275,9 +275,41 @@ test('an overdue English deadline says so, and an English date reads as a French
 })
 
 test('the Language setting wins over the machine, and auto or anything else follows the machine', async () => {
-  const { resolveLanguage, detectLanguage } = await import('./i18n.ts')
+  const { resolveLanguage, detectLanguage, languageFromLocale } = await import('./i18n.ts')
   assert.equal(resolveLanguage('fr'), 'fr')
   assert.equal(resolveLanguage('en'), 'en')
+  assert.equal(resolveLanguage('ja'), 'ja')
   assert.equal(resolveLanguage('auto'), detectLanguage())
   assert.equal(resolveLanguage(undefined), detectLanguage())
+  assert.equal(languageFromLocale('ja-JP'), 'ja')
+  assert.equal(languageFromLocale('ja'), 'ja')
+  assert.equal(languageFromLocale('fr-FR'), 'fr')
+  assert.equal(languageFromLocale('en-US'), 'en')
+  assert.equal(languageFromLocale(''), 'en')
+})
+
+test('Japanese groups, ages, dates and deadlines', async () => {
+  await inLanguage('ja', () => {
+    assert.deepEqual(
+      groupItems([item({ number: 1, status: 'planned' }), item({ number: 2 })]).map((group) => group.label),
+      ['要対応', '予定']
+    )
+    assert.equal(ageLabel(NOW - 10_000, NOW), '1分')
+    assert.equal(ageLabel(NOW - 3 * 3_600_000, NOW), '3時間')
+    assert.equal(whenLabel(NOW - 2 * DAY, NOW), '2日')
+    assert.equal(whenLabel(NOW - 12 * DAY, NOW), '11/13')
+
+    const mention = (...texts: (string | null)[]) => dateMention(NOW, ...texts)
+    assert.equal(mention('12月1日にリリース'), '12/1')
+    assert.equal(mention('2026年12月1日リリース'), '12/1')
+    assert.equal(mention('11月20日までに修正'), '期限超過 11/20')
+    assert.equal(mention('期限: 11月20日'), '期限超過 11/20')
+    assert.equal(mention('11月25日までに対応'), '今日')
+    assert.equal(mention('明日までに確認'), '明日')
+    assert.equal(mention('金曜日に提出'), '金曜日')
+    assert.equal(mention('11月20日の障害レビュー'), null)
+    assert.equal(mention('merge before Dec 1'), '12/1')
+    assert.equal(mention('due by Nov 20'), '期限超過 11/20')
+    assert.equal(deadlineOf(NOW, NOW - 5 * DAY, '明日確認する'), null)
+  })
 })

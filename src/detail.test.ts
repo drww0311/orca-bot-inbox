@@ -77,6 +77,19 @@ test('the history speaks English on an English machine', async () => {
   })
 })
 
+test('the history speaks Japanese when Japanese is selected', async () => {
+  await inLanguage('ja', () => {
+    assert.deepEqual(
+      toItemDetail(raw).history.map((event) => event.text),
+      ['Oui, vas-y', '回答後に「進行中」へ移動', 'Première analyse.', '項目を作成']
+    )
+    const edited = toItemDetail({
+      events: [{ kind: 'edited', at: 1, actor: { kind: 'bot' }, data: { fields: ['title', 'doneMeans'] } }]
+    })
+    assert.equal(edited.history[0]!.text, '編集: タイトル, 完了条件')
+  })
+})
+
 test("without a question, the bot's latest comment explains the item and leaves the history", () => {
   const detail = toItemDetail({
     item: { description: null, question: null },

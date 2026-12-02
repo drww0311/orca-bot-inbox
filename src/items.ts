@@ -57,26 +57,43 @@ const RELATIVE_WORDS = new Map<string, RelativeDay>([
     (day, index) => [day, index as RelativeDay] as const
   )
 ])
+/** Japanese relative day expressions, matched without space boundaries. */
+const JAPANESE_RELATIVE_WORDS = new Map<string, RelativeDay>([
+  ['今日', 'today'],
+  ['今夜', 'tonight'],
+  ['今晩', 'tonight'],
+  ['明日', 'tomorrow'],
+  ...['日曜日', '月曜日', '火曜日', '水曜日', '木曜日', '金曜日', '土曜日'].map(
+    (day, index) => [day, index as RelativeDay] as const
+  )
+])
+const JAPANESE_WORDS = [...JAPANESE_RELATIVE_WORDS.keys()].join('|')
 /** Words that set a deadline on their own, whatever date follows or not. */
 const DEADLINE_WORDS = ['échéance', 'echeance', 'deadline', 'due', ...RELATIVE_WORDS.keys()].join('|')
 /** What turns a date already past or today into a deadline rather than an event ("l'incident du 25/11"). */
 const DEADLINE_CUE = /(?:avant|au plus tard|d'ici|pour|échéance|echeance|deadline)(?:\s+(?:le|au|du))?\s*$/iu
 /** The same in English ("before Dec 1", "due by the 20/11"), as whole words: "nearby 25/11" is no cue. */
 const ENGLISH_CUE = /(?<![\p{L}])(?:by|before|due|no later than|until|deadline)(?:\s+(?:on|the))?\s*$/iu
+/** Japanese deadline cues before ("期限: 11月20日") or after ("11月20日まで") a date. */
+const JAPANESE_BEFORE_CUE = /(?:期限|締切|締め切り)(?:は|[:：])?\s*$/u
+const JAPANESE_AFTER_CUE = /^\s*(?:まで(?:に)?|期限|締切|締め切り)/u
 
 /**
- * `27/11`, `02/12/2026`, `2026-12-01`, `1er décembre`, `Dec 1`, `December 1st`, `1 Dec`, or a deadline
- * word; never a version (`3.4.1`) or a ratio beyond a day and month (`2/13`). A numeric date is always
- * day first: `12/01` is the 12th of January, never December the 1st.
+ * `27/11`, `02/12/2026`, `2026-12-01`, `1er décembre`, `Dec 1`, `December 1st`, `1 Dec`,
+ * `2026年12月1日`, `12月1日`, or a deadline word; never a version (`3.4.1`) or a ratio beyond a
+ * day and month (`2/13`). A numeric slash date is always day first: `12/01` is the 12th of January,
+ * never December the 1st.
  */
 const DATE_PATTERN = new RegExp(
   [
     String.raw`(?<!\d)(?<d>0?[1-9]|[12]\d|3[01])/(?<m>0?[1-9]|1[0-2])(?:/(?<y>\d{2,4}))?(?![\d/])`,
     String.raw`(?<!\d)(?<iy>\d{4})-(?<im>\d{2})-(?<id>\d{2})(?!\d)`,
+    String.raw`(?<!\d)(?:(?<jy>\d{4})年)?(?<jm>0?[1-9]|1[0-2])月(?<jd>0?[1-9]|[12]\d|3[01])日`,
     String.raw`(?<!\d)(?<nd>\d{1,2})(?:er)?\s+(?<nm>${MONTHS})(?![\p{L}])`,
     String.raw`(?<![\p{L}])(?<em>${ENGLISH_MONTHS})\.?\s+(?<ed>\d{1,2})${ORDINAL}(?![\d\p{L}])(?:,?\s+(?<ey>\d{4})(?!\d))?`,
     String.raw`(?<!\d)(?<fd>\d{1,2})${ORDINAL}\s+(?:of\s+)?(?<fm>${ENGLISH_MONTHS})(?![\p{L}])`,
-    String.raw`(?<![\p{L}])(?<word>${DEADLINE_WORDS})(?![\p{L}])`
+    String.raw`(?<![\p{L}])(?<word>${DEADLINE_WORDS})(?![\p{L}])`,
+    String.raw`(?<jword>${JAPANESE_WORDS})`
   ].join('|'),
   'giu'
 )
@@ -92,6 +109,7 @@ function dayOf(groups: Record<string, string | undefined>, now: number): number 
   let day: number, month: number, year: number | null
   if (groups.d) [day, month, year] = [Number(groups.d), Number(groups.m), groups.y ? Number(groups.y) : null]
   else if (groups.iy) [day, month, year] = [Number(groups.id), Number(groups.im), Number(groups.iy)]
+  else if (groups.jm) [day, month, year] = [Number(groups.jd), Number(groups.jm), groups.jy ? Number(groups.jy) : null]
   else if (groups.nd) [day, month, year] = [Number(groups.nd), monthOf(MONTH_NAMES, groups.nm!), null]
   else if (groups.ed)
     [day, month, year] = [
@@ -130,8 +148,10 @@ export function deadlineOf(now: number, createdAt: number, ...texts: (string | n
     if (text === null) continue
     for (const found of text.matchAll(DATE_PATTERN)) {
       const groups = found.groups ?? {}
-      if (groups.word) {
-        const day = RELATIVE_WORDS.get(groups.word.toLowerCase())
+      if (groups.word || groups.jword) {
+        const day = groups.word
+          ? RELATIVE_WORDS.get(groups.word.toLowerCase())
+          : JAPANESE_RELATIVE_WORDS.get(groups.jword!)
         // "échéance" with no day says a deadline exists somewhere, not when: a chip could only say "Échéance"
         if (day === undefined || now - createdAt > RELATIVE_FOR_MS) continue
         return { label: t().relativeDay(day), at: relativeDay(day, startOfToday), overdue: false }
@@ -139,7 +159,12 @@ export function deadlineOf(now: number, createdAt: number, ...texts: (string | n
       const at = dayOf(groups, now)
       if (at === null) continue
       const before = text.slice(Math.max(0, found.index! - 30), found.index)
-      const cued = DEADLINE_CUE.test(before) || ENGLISH_CUE.test(before)
+      const after = text.slice(found.index! + found[0].length, found.index! + found[0].length + 12)
+      const cued =
+        DEADLINE_CUE.test(before) ||
+        ENGLISH_CUE.test(before) ||
+        JAPANESE_BEFORE_CUE.test(before) ||
+        JAPANESE_AFTER_CUE.test(after)
       if (at >= startOfToday + DAY_MS) return { label: t().deadlineOn(found[0], at), at, overdue: false }
       if (cued)
         return at < startOfToday

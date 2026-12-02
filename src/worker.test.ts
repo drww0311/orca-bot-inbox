@@ -258,3 +258,52 @@ test('on an English machine the bot gets its answer in English, and the status b
     assert.equal(notificationOf([a, b])?.title, '2 new items need you')
   })
 })
+
+test('on a Japanese machine the bot gets its answer in Japanese, and the status bar and notifications speak it', async () => {
+  const { answerBody, answerItem, attentionLine, notificationOf, failedLine, withAnswers } = await import('./worker')
+  await inLanguage('ja', async () => {
+    assert.equal(
+      answerBody(62, 'Sentryトークン', [{ question: '更新しますか？', reply: 'はい' }]),
+      [
+        'Bot Inboxパネルから送信された、項目 62「Sentryトークン」に対するオーナーの回答です。',
+        '',
+        '質問: 更新しますか？\n回答: はい',
+        '',
+        'この回答に沿って作業を続け、このチャットで返信するか、orca bot item comment または set で項目 62 を更新してください。'
+      ].join('\n')
+    )
+    const calls: string[][] = []
+    const runner = async (args: string[]) => {
+      calls.push(args)
+      return args[0] === 'bot'
+        ? envelope({
+            item: { status: 'needs_you', title: 'T', owner: { name: 'メインBot' }, question: { eventId: 'e1' } }
+          })
+        : envelope({ sent: true })
+    }
+    await answerItem(runner, 5, [{ question: '確認', reply: '進めて' }])
+    const send = calls.find((args) => args[0] === 'orchestration')!
+    assert.equal(send[send.indexOf('--subject') + 1], '項目 5 への回答')
+    assert.deepEqual(await answerItem(runner, 5, [{ question: '確認', reply: ' ' }]), {
+      sent: false,
+      reason: '回答を選択または入力してください'
+    })
+    const a = item({ number: 1, bot: 'メインBot', title: '方針確認', questionId: 'e1' })
+    const b = item({ number: 2, bot: '日報作成Bot' })
+    assert.deepEqual(attentionLine([a, b], ['Broken']), {
+      text: 'Bots 2+',
+      tone: 'warning',
+      tooltip: 'Bot Inbox: 要対応 2件（2つのBot）\nBrokenを読み取れません'
+    })
+    assert.equal(attentionLine([a]).tooltip, 'Bot Inbox: 要対応 1件')
+    assert.equal(attentionLine([]).tooltip, 'Bot Inbox: 対応待ちはありません')
+    assert.equal(failedLine('timeout').tooltip, 'Bot Inbox: Botを読み取れませんでした（timeout）')
+    assert.deepEqual(notificationOf([a]), { title: 'メインBotが回答を待っています', body: '1 方針確認' })
+    assert.equal(notificationOf([a, b])?.title, '新しく2件の要対応があります')
+    const answered = withAnswers(
+      { loadedAt: NOW, failures: [], avatars: {}, snoozedHere: [], items: [a] },
+      { '1': { question: 'e1', at: NOW - 60_000 } }
+    )
+    assert.match(answered.items[0]!.waitsOn!, /に送信した回答をメインBotが確認するのを待っています$/)
+  })
+})

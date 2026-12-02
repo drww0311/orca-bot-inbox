@@ -16,7 +16,7 @@ It reads the bots of the Orca on this computer through the `orca` CLI, keeps rea
 - **Status bar and notifications.** A status bar item counts the items that need you, amber when there is one, and opens the panel. A desktop notification names each item that newly needs you.
 - **Keyboard.** `J` and `K` move between items, `Enter` sends the recommended reply, the arrows unfold and fold, `R` snoozes until tomorrow, `C` opens the bot's chat, `?` lists the shortcuts.
 - **Linked pull requests.** The pull requests a bot linked to an item show with the state Orca last checked (checks failing, running or passed, draft, merged), each opening on GitHub.
-- **English or French.** The **Language** setting (Settings, Plugins, Bot Inbox) follows the system language by default. Deadlines are read in both languages, whatever the panel speaks.
+- **English, French or Japanese.** The **Language** setting (Settings, Plugins, Bot Inbox) follows the system language by default. Deadlines are read in all three languages, whatever the panel speaks.
 
 ![An unfolded item: the bot's question, three proposed replies with the recommended one marked, Send answer, Open chat and Snooze](assets/screenshot-answer.png)
 
@@ -45,7 +45,7 @@ It never changes, closes or reassigns an item, makes no network call and keeps n
 
 ## Limits
 
-- Tested on macOS. The mascots are read from the Orca app's own assets; a bot whose mascot cannot be found gets its initials.
+- Tested on macOS and Windows. The mascots are read from the Orca app's own assets; a bot whose mascot cannot be found gets its initials.
 - The bots are read every 45 seconds and once an agent's status settles, so a change made elsewhere can take that long to show.
 - An answer is a message in the item's chat, not a click on the bot's own reply buttons: the bot reads it as it reads anything you write there.
 - A bot with more than 500 open items is cut at 500, and the panel says so.
