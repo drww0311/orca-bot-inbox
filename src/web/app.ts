@@ -10,6 +10,8 @@ import {
   askOf,
   buildView,
   DEFAULT_OPEN,
+  isConfirmWaiting,
+  isItemChatUnread,
   isSnoozed,
   moreLabel,
   prSummary,
@@ -134,12 +136,13 @@ function BotStrip({
         html`<button
           class="bot"
           aria-pressed=${current === bot.name}
-          title=${strings.botTitle(bot.name, bot.needsYou, bot.open)}
-          aria-label=${strings.botLabel(bot.name, bot.needsYou)}
+          title=${strings.botTitle(bot.name, bot.needsYou, bot.open, bot.hasUnread)}
+          aria-label=${strings.botLabel(bot.name, bot.needsYou, bot.hasUnread)}
           onClick=${() => onPick(current === bot.name ? null : bot.name)}
         >
           <${Avatar} name=${bot.name} src=${bot.avatar} size=${26} />
           ${bot.needsYou ? html`<span class="count" aria-hidden="true">${bot.needsYou}</span>` : null}
+          ${bot.hasUnread ? html`<span class="unread-dot" aria-hidden="true"></span>` : null}
         </button>`
     )}
   </div>`
@@ -320,8 +323,9 @@ function Snooze({
 }
 
 /** The detail's first line after the bot's name: what the bot does with the card now. */
-function waitLine(item: BotItem): string {
+function waitLine(item: BotItem, confirmWaiting: boolean): string {
   const line = t().panel.waitLine
+  if (confirmWaiting) return line.confirmWaiting
   if (item.status === 'needs_you') return line.needsYou
   if (item.status === 'waiting') return item.answeredAt ? line.answered : line.waiting
   if (item.status === 'in_progress') return line.working
@@ -332,6 +336,7 @@ const dayLabel = (at: number) => t().dayLabel(at)
 
 function Detail({
   item,
+  confirmWaiting,
   state,
   onOpenChat,
   openNote,
@@ -340,6 +345,7 @@ function Detail({
   folds = []
 }: {
   item: BotItem
+  confirmWaiting: boolean
   state: DetailState | undefined
   onOpenChat: () => void
   openNote: string | null
@@ -392,13 +398,14 @@ function Detail({
         ${sending === 'sending' ? strings.sending : strings.send(single)}
       </button>`
     : null
-  const chat = item.chatId
-    ? html`<button class="quiet" onClick=${onOpenChat} aria-label=${strings.openChatOf(item.bot)}>
-        <span>${strings.openChat}</span><${Icon} name="external" size=${11} />
-      </button>`
-    : null
-  // setting aside is for what waits on you: a card the bot holds is not yours to postpone
-  const snoozable = item.status === 'needs_you' || isSnoozed(item, now)
+  const chat =
+    item.chatId || item.bot
+      ? html`<button class="quiet" onClick=${onOpenChat} aria-label=${strings.openChatOf(item.bot)}>
+          <span>${strings.openChat}</span><${Icon} name="external" size=${11} />
+        </button>`
+      : null
+  // setting aside is for what waits on you (or awaits confirmation): a card the bot actively holds is not yours to postpone
+  const snoozable = item.status === 'needs_you' || confirmWaiting || isSnoozed(item, now)
   const actions = html`<div class="actions">${submit}${chat}${sending === 'sent' || !snoozable ? null : later}</div>`
   const sentNote =
     sending === 'sent'
@@ -424,7 +431,10 @@ function Detail({
   const history = historyAll ? detail.history : detail.history.slice(0, HISTORY_SHOWN)
   return html`<div class="detail">
     <section class="decision" aria-label=${asks ? strings.botAsks : strings.itemStands}>
-      <p class="who"><span class=${`dot ${item.status}`}></span><strong>${item.bot}</strong> ${waitLine(item)}</p>
+      <p class="who">
+        <span class=${`dot ${confirmWaiting ? 'confirm' : item.status}`}></span
+        ><strong>${item.bot}</strong> ${waitLine(item, confirmWaiting)}
+      </p>
       ${
         asks
           ? detail.decisions.map(
@@ -488,9 +498,11 @@ function Detail({
                   }
                 </div>`
             )
-          : item.waitsOn
-            ? html`<p class="q waits">${item.waitsOn}</p>`
-            : null
+          : confirmWaiting
+            ? html`<p class="confirm-note">${strings.confirmWaitingNote}</p>`
+            : item.waitsOn
+              ? html`<p class="q waits">${item.waitsOn}</p>`
+              : null
       }
       ${detail.moreDecisions ? html`<p class="muted small">${strings.moreQuestions(detail.moreDecisions)}</p>` : null}
       ${
@@ -563,6 +575,8 @@ function Row({
   avatar,
   now,
   showBot,
+  confirmWaiting,
+  chatUnread,
   expanded,
   detail,
   openNote,
@@ -581,6 +595,8 @@ function Row({
   avatar: string | null
   now: number
   showBot: boolean
+  confirmWaiting: boolean
+  chatUnread: boolean
   expanded: boolean
   detail: DetailState | undefined
   openNote: string | null
@@ -595,8 +611,9 @@ function Row({
   onQuick: () => void
   onUndo: () => void
 }) {
-  // what waits on you gets a bar under the row, shown on hover or keyboard focus: one card moves at a time
-  const triage = !expanded && item.status === 'needs_you' && !isSnoozed(item, now)
+  // what waits on you (including confirm-waiting) gets a bar under the row, shown on hover or keyboard focus
+  const triage = !expanded && (item.status === 'needs_you' || confirmWaiting) && !isSnoozed(item, now)
+  const showUnread = chatUnread || fresh
   const ask = askOf(item)
   // the pull request that most needs a look stands for all of them on the row
   const lead = [...item.prs].sort((a, b) => prSummary(a).rank - prSummary(b).rank)[0]
@@ -616,7 +633,7 @@ function Row({
       <${Avatar} name=${item.bot} src=${avatar} size=${28} />
       <span class="text">
         <span class=${`title ${expanded ? '' : 'clamp1'}`}
-          >${fresh ? html`<span class="fresh" title=${strings.newSince}><span class="visually-hidden">${strings.newPrefix}</span></span>` : null}<span
+          >${showUnread ? html`<span class="fresh" title=${chatUnread ? strings.unreadChat : strings.newSince}><span class="visually-hidden">${chatUnread ? strings.unreadPrefix : strings.newPrefix}</span></span>` : null}<span
             class="number tabular"
             >${item.number}</span
           >${item.title}</span
@@ -654,6 +671,10 @@ function Row({
             return expanded
               ? null
               : html`<span class="chip">${strings.snoozedUntil(dayLabel(item.snoozedUntil!))}</span>`
+          if (confirmWaiting) {
+            const confirmTitle = [strings.confirmWaitingNote, title].filter(Boolean).join('\n')
+            return html`<span class="chip confirm" title=${confirmTitle}>${strings.confirmWaiting}</span>`
+          }
           const chip = dueChip?.tone === 'overdue' ? dueChip : prChip?.tone === 'danger' ? prChip : (dueChip ?? prChip)
           return chip ? html`<span class=${`chip ${chip.tone}`.trim()} title=${title}>${chip.text}</span>` : null
         })()}
@@ -714,6 +735,7 @@ function Row({
         ? html`<${Detail}
             key=${folds?.seq ?? 0}
             item=${item}
+            confirmWaiting=${confirmWaiting}
             state=${detail}
             onOpenChat=${onOpenChat}
             openNote=${openNote}
@@ -777,6 +799,8 @@ function Group({
                     avatar=${board.avatars[item.bot] ?? null}
                     now=${board.loadedAt}
                     showBot=${showBot}
+                    confirmWaiting=${isConfirmWaiting(item, board.loadedAt, board.chats)}
+                    chatUnread=${isItemChatUnread(item, board.chats)}
                     expanded=${actions.expanded === item.number}
                     detail=${actions.details[item.number]}
                     openNote=${actions.openNote?.number === item.number ? actions.openNote.text : null}
@@ -950,9 +974,9 @@ export function App() {
   }
 
   async function openChat(item: BotItem): Promise<void> {
-    if (!item.chatId) return
+    if (!item.chatId && !item.bot) return
     try {
-      const answer = await orca.plugin.request('chat.open', { chatId: item.chatId })
+      const answer = await orca.plugin.request('chat.open', { chatId: item.chatId, bot: item.bot })
       setOpenNote(answer.opened ? null : { number: item.number, text: answer.reason ?? t().panel.chatNotOpened })
     } catch (failure) {
       setOpenNote({ number: item.number, text: failure instanceof Error ? failure.message : String(failure) })
@@ -975,7 +999,8 @@ export function App() {
     if (expanded === null || !board) return
     const item = board.items.find((candidate) => candidate.number === expanded)
     if (!item || isSnoozed(item, board.loadedAt)) return
-    setOpen((list) => (list.includes(item.status) ? list : [...list, item.status]))
+    const key: GroupKey = isConfirmWaiting(item, board.loadedAt, board.chats) ? 'needs_you' : item.status
+    setOpen((list) => (list.includes(key) ? list : [...list, key]))
   }, [board])
 
   // the worker reads the bots on its own and says when what they show changed
@@ -999,7 +1024,11 @@ export function App() {
     setFoldsOpen({ number: item.number, open: focus.open ?? [], seq: Date.now() })
     setFocus(null)
     setBot(null)
-    const key: GroupKey = isSnoozed(item, Date.now()) ? 'snoozed' : item.status
+    const key: GroupKey = isSnoozed(item, Date.now())
+      ? 'snoozed'
+      : isConfirmWaiting(item, board.loadedAt, board.chats)
+        ? 'needs_you'
+        : item.status
     setOpen((list) => (list.includes(key) ? list : [...list, key]))
     setUncapped((list) => (list.includes(key) ? list : [...list, key]))
     // unfold: false only selects the card, as J and K do, so its triage bar shows
@@ -1062,8 +1091,12 @@ export function App() {
         quickAnswer(item)
       else if (key === 'ArrowRight' && open !== item.number) void toggleItem(item)
       else if ((key === 'ArrowLeft' || key === 'Escape') && open === item.number) void toggleItem(item)
-      else if (key === 'r' && item.status === 'needs_you') void snooze(item, snoozeChoices(Date.now())[0]!.until)
-      else if (key === 'c' && item.chatId) void openChat(item)
+      else if (
+        key === 'r' &&
+        (item.status === 'needs_you' || isConfirmWaiting(item, current?.loadedAt ?? Date.now(), current?.chats ?? null))
+      )
+        void snooze(item, snoozeChoices(Date.now())[0]!.until)
+      else if (key === 'c' && (item.chatId || item.bot)) void openChat(item)
       else return
       event.preventDefault()
     }

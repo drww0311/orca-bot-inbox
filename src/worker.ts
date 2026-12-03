@@ -2,10 +2,10 @@
 // lists them, and keeps reading them while Orca runs, to count what waits on you in the status bar
 // and notify what newly does. It answers, changes and closes nothing; it stores only the snoozes.
 import type { OrcaWorkerApi } from 'orca/worker'
-import { isSnoozed, toBotItem } from './items.ts'
+import { needsAttention, normalizeChatId, toBotItem } from './items.ts'
 import { toItemDetail } from './detail.ts'
 import { resolveLanguage, setLanguage, t } from './i18n.ts'
-import type { Board, BotItem, ItemDetail } from './protocol.ts'
+import type { Board, BotItem, ChatActivity, ItemDetail } from './protocol.ts'
 import { botAvatars } from './server/avatars.ts'
 import { run } from './server/exec.ts'
 
@@ -48,11 +48,62 @@ async function openItems(runner: Runner, bot: string): Promise<{ items: BotItem[
   return { items, cut: cursor !== null }
 }
 
+type RawWorktreeAgent = {
+  orcaSessionId?: unknown
+  state?: unknown
+  activity?: { unread?: unknown } | null
+}
+
+type RawWorktree = {
+  botHome?: unknown
+  bot?: unknown
+  worktreeId?: unknown
+  agents?: unknown
+}
+
+/** Extracts per-chat state and unread flags from `orca worktree ps --limit 100 --json` (`botHome: true` only). */
+export function parseWorktreeChats(raw: unknown): Record<string, ChatActivity> {
+  const worktrees = Array.isArray((raw as { worktrees?: unknown } | null)?.worktrees)
+    ? ((raw as { worktrees: RawWorktree[] }).worktrees ?? [])
+    : []
+  const chats: Record<string, ChatActivity> = {}
+  for (const worktree of worktrees) {
+    if (worktree?.botHome !== true || typeof worktree.bot !== 'string' || !worktree.bot.trim()) continue
+    const bot = worktree.bot.trim()
+    const agents = Array.isArray(worktree.agents) ? (worktree.agents as RawWorktreeAgent[]) : []
+    for (const agent of agents) {
+      if (typeof agent?.orcaSessionId !== 'string' || !agent.orcaSessionId.trim()) continue
+      const key = normalizeChatId(agent.orcaSessionId)
+      const state = typeof agent.state === 'string' && agent.state.trim() ? agent.state.trim() : null
+      const unread = agent.activity?.unread === true
+      const prev = chats[key]
+      if (!prev) {
+        chats[key] = { bot, state, unread }
+      } else {
+        chats[key] = {
+          bot: prev.bot,
+          state: prev.state === 'working' || state === 'working' ? 'working' : (state ?? prev.state),
+          unread: prev.unread || unread
+        }
+      }
+    }
+  }
+  return chats
+}
+
+async function loadChats(runner: Runner): Promise<Record<string, ChatActivity> | null> {
+  try {
+    return parseWorktreeChats(await cli<{ worktrees?: unknown[] }>(runner, ['worktree', 'ps', '--limit', '100']))
+  } catch {
+    return null
+  }
+}
+
 export async function loadBoard(
   runner: Runner = orcaCli,
   avatars: (names: string[]) => Promise<Board['avatars']> = botAvatars
 ): Promise<Board> {
-  const names = await botNames(runner)
+  const [names, chats] = await Promise.all([botNames(runner), loadChats(runner)])
   const items: BotItem[] = []
   const failures: Board['failures'] = []
   for (let at = 0; at < names.length; at += PARALLEL) {
@@ -69,7 +120,14 @@ export async function loadBoard(
       )
     )
   }
-  return { items, failures, loadedAt: Date.now(), avatars: await avatars(names).catch(() => ({})), snoozedHere: [] }
+  return {
+    items,
+    failures,
+    loadedAt: Date.now(),
+    avatars: await avatars(names).catch(() => ({})),
+    snoozedHere: [],
+    chats
+  }
 }
 
 export async function showItem(runner: Runner, number: number): Promise<ItemDetail> {
@@ -132,20 +190,64 @@ export async function answerItem(
 
 type OpenWorkspace = (workspaceId: string) => Promise<unknown>
 
-/** The chat's workspace, as `orca agent list` names it, shown in Orca: the person answers there. */
+/**
+ * Focuses the bot's chat tab directly via `orca bot chats open <chatId> --bot <name> --focus`.
+ * Falls back to `workspace.open` (via `orca agent list`, then `botHome` in `orca worktree ps`)
+ * when `chatId` is missing or the direct command fails.
+ */
 export async function openChat(
   runner: Runner,
   open: OpenWorkspace,
-  chatId: string
+  chatId: string | null,
+  bot?: string
 ): Promise<{ opened: boolean; reason?: string }> {
-  const { agents } = await cli<{ agents?: { orcaSessionId?: unknown; worktreeId?: unknown }[] }>(runner, [
-    'agent',
-    'list'
-  ])
-  const workspaceId = agents?.find((agent) => agent.orcaSessionId === chatId)?.worktreeId
-  if (typeof workspaceId !== 'string') return { opened: false, reason: t().chatGone }
-  await open(workspaceId)
-  return { opened: true }
+  const cleanChatId = typeof chatId === 'string' && chatId.trim() ? chatId.trim() : null
+  const cleanBot = typeof bot === 'string' && bot.trim() ? bot.trim() : null
+  if (cleanChatId && cleanBot) {
+    try {
+      const out = await runner(['bot', 'chats', 'open', cleanChatId, '--bot', cleanBot, '--focus', '--json'])
+      if (out.trim()) {
+        const parsed = JSON.parse(out) as Envelope<unknown>
+        if (parsed.ok === false) throw new Error(parsed.error?.message ?? 'failed to open chat')
+      }
+      return { opened: true }
+    } catch {
+      // fall through to workspace.open
+    }
+  }
+  if (cleanChatId) {
+    try {
+      const { agents } = await cli<{ agents?: { orcaSessionId?: unknown; worktreeId?: unknown }[] }>(runner, [
+        'agent',
+        'list'
+      ])
+      const target = normalizeChatId(cleanChatId)
+      const workspaceId = agents?.find(
+        (agent) => typeof agent.orcaSessionId === 'string' && normalizeChatId(agent.orcaSessionId) === target
+      )?.worktreeId
+      if (typeof workspaceId === 'string') {
+        await open(workspaceId)
+        return { opened: true }
+      }
+    } catch {
+      // try botHome fallback below
+    }
+  }
+  if (cleanBot) {
+    try {
+      const { worktrees } = await cli<{ worktrees?: RawWorktree[] }>(runner, ['worktree', 'ps', '--limit', '100'])
+      const workspaceId = worktrees?.find(
+        (worktree) => worktree?.botHome === true && worktree.bot === cleanBot
+      )?.worktreeId
+      if (typeof workspaceId === 'string') {
+        await open(workspaceId)
+        return { opened: true }
+      }
+    } catch {
+      // report gone below
+    }
+  }
+  return { opened: false, reason: t().chatGone }
 }
 
 /** Snoozes kept by this plugin, by item number, with the time each one ends. */
@@ -185,9 +287,9 @@ export function withAnswers(board: Board, answered: Answered): Board {
   return { ...board, items }
 }
 
-/** What waits on you now: the items that ask for you, less those set aside. */
+/** What waits on you now: the items that ask for you (or await confirmation), less those set aside. */
 export function waitingOnYou(board: Board, now: number): BotItem[] {
-  return board.items.filter((item) => item.status === 'needs_you' && !isSnoozed(item, now))
+  return board.items.filter((item) => needsAttention(item, now, board.chats))
 }
 
 /** The status bar item: a count you can read at a glance, coloured only when something waits. */
@@ -246,7 +348,7 @@ export function notificationOf(items: readonly BotItem[]): { title: string; body
 }
 
 /** What a read changed, without the time it was made: a panel hears of a change, not of every read. */
-const fingerprint = (board: Board) => JSON.stringify([board.items, board.failures, board.snoozedHere])
+const fingerprint = (board: Board) => JSON.stringify([board.items, board.failures, board.snoozedHere, board.chats])
 
 /** Shows this plugin's panel: no host method does, so the CLI opens it by the key Orca gave the plugin. */
 async function openPanel(runner: Runner): Promise<void> {
@@ -367,9 +469,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     return latestRead ? publish(latestRead) : read()
   })
   orca.panels.handle('item.show', ({ number }) => showItem(orcaCli, number))
-  orca.panels.handle('chat.open', ({ chatId }) =>
-    openChat(orcaCli, (workspaceId) => orca.host.call('workspace.open', { workspaceId }), chatId)
-  )
+  orca.panels.handle('chat.open', async ({ chatId, bot }) => {
+    const result = await openChat(
+      orcaCli,
+      (workspaceId) => orca.host.call('workspace.open', { workspaceId }),
+      chatId,
+      bot
+    )
+    if (result.opened) setTimeout(() => void read().catch(log), SETTLE_MS)
+    return result
+  })
   orca.panels.handle('item.focus', (request) => {
     orca.panels.post('item.focus', { number: request.number, open: request.open ?? [], unfold: request.unfold })
     return { posted: true }

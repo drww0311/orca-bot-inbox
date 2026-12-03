@@ -3,12 +3,13 @@ import type { Board, LinkedPr } from '../protocol'
 import { DAY, NOW, inLanguage, item } from '../test-fixtures'
 import { buildView, DEFAULT_OPEN, moreLabel, NEEDS_YOU_CAP, prSummary, ROW_CAP, snoozeChoices } from './view'
 
-const board = (items: Board['items'], avatars: Board['avatars'] = {}): Board => ({
+const board = (items: Board['items'], avatars: Board['avatars'] = {}, chats: Board['chats'] = null): Board => ({
   loadedAt: NOW,
   failures: [],
   items,
   avatars,
-  snoozedHere: []
+  snoozedHere: [],
+  chats
 })
 const chosen = { bot: null, open: DEFAULT_OPEN, uncapped: [] }
 
@@ -207,5 +208,72 @@ test('the Japanese header, groups, PR labels and snooze choices read in Japanese
         ['1週間後', '12月6日(日) 9:00までスヌーズ', '12/6(日) 9:00']
       ]
     )
+  })
+})
+
+test('Plan B folds confirm-waiting into needs_you below direct needs_you, snoozes cleanly, and marks unread bots', async () => {
+  const chats = {
+    'c-done-unread': { bot: 'メインBot', state: 'done', unread: true },
+    'c-working-unread': { bot: '作業Bot', state: 'working', unread: true },
+    'c-idle': { bot: '日報Bot', state: 'idle', unread: false }
+  }
+  const data = board(
+    [
+      item({ number: 1, bot: 'メインBot', status: 'needs_you', createdAt: NOW - DAY }),
+      item({ number: 2, bot: 'メインBot', status: 'in_progress', chatId: 'c-done-unread', createdAt: NOW - 5 * DAY }),
+      item({ number: 3, bot: '作業Bot', status: 'in_progress', chatId: 'c-working-unread', createdAt: NOW - 2 * DAY }),
+      item({
+        number: 4,
+        bot: '日報Bot',
+        status: 'in_progress',
+        chatId: 'c-idle',
+        snoozedUntil: NOW + DAY,
+        createdAt: NOW - 3 * DAY
+      })
+    ],
+    {},
+    chats
+  )
+  await inLanguage('ja', () => {
+    const view = buildView(data, chosen)
+    assert.equal(view.headline, '要対応 2件')
+    assert.deepEqual(
+      view.groups.map((group) => [group.status, group.rows.map((row) => row.number)]),
+      [
+        ['needs_you', [1, 2]],
+        ['in_progress', [3]],
+        ['snoozed', [4]]
+      ]
+    )
+    assert.deepEqual(
+      view.bots.map((bot) => [bot.name, bot.needsYou, bot.hasUnread]),
+      [
+        ['メインBot', 2, true],
+        ['作業Bot', 0, false],
+        ['日報Bot', 0, false]
+      ]
+    )
+  })
+})
+
+test('i18n exposes confirm-waiting badge, stopped note, and unread labels in ja, en and fr', async () => {
+  const { t } = await import('../i18n')
+  await inLanguage('ja', () => {
+    assert.equal(t().panel.confirmWaiting, '確認待ち')
+    assert.equal(t().panel.confirmWaitingNote, 'Bot・ワーカーともに停止中')
+    assert.equal(t().panel.waitLine.confirmWaiting, 'は確認待ちです')
+    assert.match(t().panel.botTitle('メインBot', 1, 2, true), /未読あり/)
+  })
+  await inLanguage('en', () => {
+    assert.equal(t().panel.confirmWaiting, 'Needs review')
+    assert.equal(t().panel.confirmWaitingNote, 'Both bot and workers are stopped')
+    assert.equal(t().panel.waitLine.confirmWaiting, 'awaits your review')
+    assert.match(t().panel.botTitle('Main', 1, 2, true), /unread/)
+  })
+  await inLanguage('fr', () => {
+    assert.equal(t().panel.confirmWaiting, 'À vérifier')
+    assert.equal(t().panel.confirmWaitingNote, 'Bot et workers à l’arrêt')
+    assert.equal(t().panel.waitLine.confirmWaiting, 'attend ta vérification')
+    assert.match(t().panel.botTitle('Main', 1, 2, true), /non lu/)
   })
 })

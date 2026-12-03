@@ -1,13 +1,30 @@
 import { assert, test } from 'orca/testing'
-import { loadBoard, openChat } from './worker'
+import { loadBoard, openChat, parseWorktreeChats } from './worker'
 import { DAY, NOW, inLanguage, item } from './test-fixtures'
 
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
 
-test('reads every bot, follows cursors, and names a bot that failed', async () => {
+test('reads every bot, follows cursors, reads worktree ps once, and names a bot that failed', async () => {
   const calls: string[][] = []
   const runner = async (args: string[]) => {
     calls.push(args)
+    if (args[0] === 'worktree' && args[1] === 'ps')
+      return envelope({
+        worktrees: [
+          {
+            botHome: true,
+            bot: 'Cofounder',
+            worktreeId: 'folder:cofounder',
+            agents: [{ orcaSessionId: 'chat-1', state: 'done', activity: { unread: true } }]
+          },
+          {
+            botHome: false,
+            bot: 'Cofounder',
+            worktreeId: 'wt:worker',
+            agents: [{ orcaSessionId: 'worker-1', state: 'done', activity: { unread: true } }]
+          }
+        ]
+      })
     if (args[1] === 'list') return envelope({ bots: [{ name: 'Cofounder' }, { name: 'Broken' }, { name: 'Busy' }] })
     const bot = args[args.indexOf('--bot') + 1]
     if (bot === 'Broken') throw new Error('bot not found')
@@ -26,10 +43,99 @@ test('reads every bot, follows cursors, and names a bot that failed', async () =
     { bot: 'Busy', reason: 'coupé à 500 cartes' }
   ])
   assert.deepEqual(board.avatars, { Cofounder: 'data:image/svg+xml;base64,AA' })
+  assert.deepEqual(board.chats, {
+    'chat-1': { bot: 'Cofounder', state: 'done', unread: true }
+  })
+  assert.equal(calls.filter((args) => args[0] === 'worktree' && args[1] === 'ps').length, 1)
   assert.ok(calls.every((args) => args.at(-1) === '--json'))
   assert.ok(
-    calls.every((args) => ['list', 'item'].includes(args[1]) && !['set', 'done', 'cancel', 'comment'].includes(args[2]))
+    calls.every(
+      (args) =>
+        (args[0] === 'worktree' && args[1] === 'ps') ||
+        (['list', 'item'].includes(args[1]) && !['set', 'done', 'cancel', 'comment'].includes(args[2]))
+    )
   )
+})
+
+test('loadBoard falls back cleanly when worktree ps fails, keeping items intact', async () => {
+  const runner = async (args: string[]) => {
+    if (args[0] === 'worktree' && args[1] === 'ps') throw new Error('worktree ps unavailable')
+    if (args[1] === 'list') return envelope({ bots: [{ name: 'メインBot' }] })
+    return envelope({
+      items: [{ number: 10, status: 'in_progress', title: '作業中', createdAt: NOW, chat: { id: 'c1' } }],
+      nextCursor: null
+    })
+  }
+  const board = await loadBoard(runner, async () => ({}))
+  assert.equal(board.chats, null)
+  assert.equal(board.failures.length, 0)
+  assert.deepEqual(
+    board.items.map((row) => [row.number, row.status]),
+    [[10, 'in_progress']]
+  )
+})
+
+test('parseWorktreeChats extracts only botHome workspaces and merges duplicate session entries safely', () => {
+  const chats = parseWorktreeChats({
+    worktrees: [
+      {
+        botHome: true,
+        bot: 'メインBot',
+        agents: [
+          { orcaSessionId: 'orca_session_id:sess-1', state: 'done', activity: { unread: true } },
+          { orcaSessionId: 'sess-2', state: 'working', activity: { unread: true } }
+        ]
+      },
+      {
+        botHome: false,
+        bot: 'メインBot',
+        agents: [{ orcaSessionId: 'worker-ignored', state: 'done', activity: { unread: true } }]
+      }
+    ]
+  })
+  assert.deepEqual(chats, {
+    'sess-1': { bot: 'メインBot', state: 'done', unread: true },
+    'sess-2': { bot: 'メインBot', state: 'working', unread: true }
+  })
+})
+
+test('openChat focuses the chat directly via bot chats open --focus, and falls back to workspace.open on failure or missing chatId', async () => {
+  const calls: string[][] = []
+  const opened: string[] = []
+  const open = async (id: string) => void opened.push(id)
+
+  // 1. Direct focus when chatId and bot are present
+  const directRunner = async (args: string[]) => {
+    calls.push(args)
+    return envelope({ opened: true })
+  }
+  assert.deepEqual(await openChat(directRunner, open, 'chat-42', 'メインBot'), { opened: true })
+  assert.deepEqual(calls, [['bot', 'chats', 'open', 'chat-42', '--bot', 'メインBot', '--focus', '--json']])
+  assert.deepEqual(opened, [])
+
+  // 2. Fallback to agent list -> workspace.open when direct command fails
+  calls.length = 0
+  const fallbackAgentRunner = async (args: string[]) => {
+    calls.push(args)
+    if (args[0] === 'bot' && args[1] === 'chats') throw new Error('chat tab unavailable')
+    if (args[0] === 'agent' && args[1] === 'list')
+      return envelope({ agents: [{ orcaSessionId: 'chat-42', worktreeId: 'folder:main-bot' }] })
+    return envelope({})
+  }
+  assert.deepEqual(await openChat(fallbackAgentRunner, open, 'chat-42', 'メインBot'), { opened: true })
+  assert.deepEqual(opened, ['folder:main-bot'])
+
+  // 3. Fallback to worktree ps botHome -> workspace.open when chatId is null
+  opened.length = 0
+  const fallbackBotHomeRunner = async (args: string[]) => {
+    if (args[0] === 'worktree' && args[1] === 'ps')
+      return envelope({
+        worktrees: [{ botHome: true, bot: 'メインBot', worktreeId: 'folder:main-home', agents: [] }]
+      })
+    throw new Error(`unexpected call: ${args.join(' ')}`)
+  }
+  assert.deepEqual(await openChat(fallbackBotHomeRunner, open, null, 'メインBot'), { opened: true })
+  assert.deepEqual(opened, ['folder:main-home'])
 })
 
 test("opens the workspace that holds the item's chat, and says so when it is gone", async () => {
@@ -52,6 +158,7 @@ test("a snooze kept here holds until its date and wins over Orca's earlier one; 
     failures: [],
     avatars: {},
     snoozedHere: [],
+    chats: null,
     items: [item({ number: 1 }), item({ number: 2, snoozedUntil: NOW + DAY }), item({ number: 3 })]
   }
   const snoozed = withSnoozes(board, { '1': NOW + 2 * DAY, '2': NOW + 3 * DAY, '3': NOW - 1 }, NOW)
@@ -186,6 +293,7 @@ test('an answered card waits on its bot until the bot asks something else or mov
     failures: [],
     avatars: {},
     snoozedHere: [],
+    chats: null,
     items: [
       item({ number: 1, questionId: 'e1' }),
       item({ number: 2, questionId: 'e9' }),
@@ -301,9 +409,33 @@ test('on a Japanese machine the bot gets its answer in Japanese, and the status 
     assert.deepEqual(notificationOf([a]), { title: 'メインBotが回答を待っています', body: '1 方針確認' })
     assert.equal(notificationOf([a, b])?.title, '新しく2件の要対応があります')
     const answered = withAnswers(
-      { loadedAt: NOW, failures: [], avatars: {}, snoozedHere: [], items: [a] },
+      { loadedAt: NOW, failures: [], avatars: {}, snoozedHere: [], chats: null, items: [a] },
       { '1': { question: 'e1', at: NOW - 60_000 } }
     )
     assert.match(answered.items[0]!.waitsOn!, /に送信した回答をメインBotが確認するのを待っています$/)
   })
+})
+
+test('waitingOnYou includes confirm-waiting items and drops them while snoozed or working', async () => {
+  const { waitingOnYou } = await import('./worker')
+  const board = {
+    loadedAt: NOW,
+    failures: [],
+    avatars: {},
+    snoozedHere: [],
+    chats: {
+      'c-done': { bot: 'メインBot', state: 'done', unread: false },
+      'c-working': { bot: 'メインBot', state: 'working', unread: false }
+    },
+    items: [
+      item({ number: 1, bot: 'メインBot', status: 'needs_you' }),
+      item({ number: 2, bot: 'メインBot', status: 'in_progress', chatId: 'c-done' }),
+      item({ number: 3, bot: 'メインBot', status: 'in_progress', chatId: 'c-working' }),
+      item({ number: 4, bot: 'メインBot', status: 'in_progress', chatId: 'c-done', snoozedUntil: NOW + DAY })
+    ]
+  }
+  assert.deepEqual(
+    waitingOnYou(board, NOW).map((row) => row.number),
+    [1, 2]
+  )
 })

@@ -147,10 +147,10 @@ const en = {
     title: 'Bot Inbox',
     filterByBot: 'Filter by bot',
     all: 'All',
-    botTitle: (bot: string, needsYou: number, open: number) =>
-      `${bot}: ${needsYou ? `${needsYou} ${plural(needsYou, 'needs', 'need')} you, ` : ''}${open} open`,
-    botLabel: (bot: string, needsYou: number) =>
-      `${bot}${needsYou ? `, ${needsYou} ${plural(needsYou, 'needs', 'need')} you` : ''}`,
+    botTitle: (bot: string, needsYou: number, open: number, hasUnread = false) =>
+      `${bot}: ${needsYou ? `${needsYou} ${plural(needsYou, 'needs', 'need')} you, ` : ''}${open} open${hasUnread ? ', unread' : ''}`,
+    botLabel: (bot: string, needsYou: number, hasUnread = false) =>
+      `${bot}${needsYou ? `, ${needsYou} ${plural(needsYou, 'needs', 'need')} you` : ''}${hasUnread ? ', unread' : ''}`,
     linkedPrs: 'Linked pull requests',
     openPr: (ref: string, state: string | null) => `Open pull request ${ref} on GitHub${state ? `, ${state}` : ''}`,
     snoozedBringBack: (day: string) => `Snoozed until ${day} · Bring back`,
@@ -160,11 +160,14 @@ const en = {
     snoozeMenu: 'Snooze the item until',
     waitLine: {
       needsYou: 'needs your answer',
+      confirmWaiting: 'awaits your review',
       answered: 'has your answer, not read yet',
       waiting: 'is waiting',
       working: 'is working on it',
       planned: 'has it planned'
     },
+    confirmWaiting: 'Needs review',
+    confirmWaitingNote: 'Both bot and workers are stopped',
     notSent: 'The answer was not sent',
     send: (reply: string | null) => (reply ? `Send "${reply}"` : 'Send answer'),
     sending: 'Sending…',
@@ -192,6 +195,8 @@ const en = {
     you: 'You',
     newSince: 'New since your last visit',
     newPrefix: 'New, ',
+    unreadChat: 'Unread messages in chat',
+    unreadPrefix: 'Unread, ',
     prOf: (ref: string, label: string) => `${ref}: ${label}`,
     undoTitle: (reply: string) => `Undo sending "${reply}" (4s)`,
     undoLabel: (reply: string) => `Undo sending ${reply}`,
@@ -328,8 +333,10 @@ const fr: Strings = {
     title: 'Bot Inbox',
     filterByBot: 'Filtrer par bot',
     all: 'Tous',
-    botTitle: (bot, needsYou, open) => `${bot} : ${needsYou ? `${needsYou} t'attendent, ` : ''}${open} ouvertes`,
-    botLabel: (bot, needsYou) => `${bot}${needsYou ? `, ${needsYou} t'attendent` : ''}`,
+    botTitle: (bot, needsYou, open, hasUnread = false) =>
+      `${bot} : ${needsYou ? `${needsYou} t'attendent, ` : ''}${open} ouvertes${hasUnread ? ', non lu' : ''}`,
+    botLabel: (bot, needsYou, hasUnread = false) =>
+      `${bot}${needsYou ? `, ${needsYou} t'attendent` : ''}${hasUnread ? ', non lu' : ''}`,
     linkedPrs: 'Pull requests liées',
     openPr: (ref, state) => `Ouvrir sur GitHub la PR ${ref}${state ? `, ${state}` : ''}`,
     snoozedBringBack: (day) => `Reportée au ${day} · Remettre`,
@@ -339,11 +346,14 @@ const fr: Strings = {
     snoozeMenu: "Reporter la carte jusqu'à",
     waitLine: {
       needsYou: 'attend ta réponse',
+      confirmWaiting: 'attend ta vérification',
       answered: 'a ta réponse, pas encore lue',
       waiting: 'attend',
       working: 'y travaille',
       planned: "l'a prévue"
     },
+    confirmWaiting: 'À vérifier',
+    confirmWaitingNote: 'Bot et workers à l’arrêt',
     notSent: "La réponse n'est pas partie",
     send: (reply) => `Envoyer ${reply ? `« ${reply} »` : 'la réponse'}`,
     sending: 'Envoi…',
@@ -371,6 +381,8 @@ const fr: Strings = {
     you: 'Toi',
     newSince: 'Nouvelle depuis ton passage',
     newPrefix: 'Nouvelle, ',
+    unreadChat: 'Messages non lus dans le chat',
+    unreadPrefix: 'Non lu, ',
     prOf: (ref, label) => `${ref} : ${label}`,
     undoTitle: (reply) => `Annuler l'envoi de « ${reply} » (4 s)`,
     undoLabel: (reply) => `Annuler l'envoi de ${reply}`,
@@ -498,8 +510,10 @@ const ja: Strings = {
     title: 'Bot Inbox',
     filterByBot: 'Botで絞り込み',
     all: 'すべて',
-    botTitle: (bot, needsYou, open) => `${bot}: ${needsYou ? `要対応 ${needsYou}件、` : ''}オープン ${open}件`,
-    botLabel: (bot, needsYou) => `${bot}${needsYou ? `、要対応 ${needsYou}件` : ''}`,
+    botTitle: (bot, needsYou, open, hasUnread = false) =>
+      `${bot}: ${needsYou ? `要対応 ${needsYou}件、` : ''}オープン ${open}件${hasUnread ? '、未読あり' : ''}`,
+    botLabel: (bot, needsYou, hasUnread = false) =>
+      `${bot}${needsYou ? `、要対応 ${needsYou}件` : ''}${hasUnread ? '、未読あり' : ''}`,
     linkedPrs: '関連プルリクエスト',
     openPr: (ref, state) => `GitHubでプルリクエスト ${ref} を開く${state ? `（${state}）` : ''}`,
     snoozedBringBack: (day) => `${day}までスヌーズ中 · 解除`,
@@ -509,11 +523,14 @@ const ja: Strings = {
     snoozeMenu: 'スヌーズ期限を選択',
     waitLine: {
       needsYou: 'が回答を待っています',
+      confirmWaiting: 'は確認待ちです',
       answered: 'は回答を受け取りましたが未読です',
       waiting: 'は待機中です',
       working: 'が作業中です',
       planned: 'が予定しています'
     },
+    confirmWaiting: '確認待ち',
+    confirmWaitingNote: 'Bot・ワーカーともに停止中',
     notSent: '回答を送信できませんでした',
     send: (reply) => (reply ? `「${reply}」を送信` : '回答を送信'),
     sending: '送信中…',
@@ -541,6 +558,8 @@ const ja: Strings = {
     you: 'あなた',
     newSince: '前回の確認以降の新着',
     newPrefix: '新着、',
+    unreadChat: 'チャットに未読メッセージあり',
+    unreadPrefix: '未読、',
     prOf: (ref, label) => `${ref}: ${label}`,
     undoTitle: (reply) => `「${reply}」の送信を取り消す（4秒）`,
     undoLabel: (reply) => `「${reply}」の送信を取り消す`,

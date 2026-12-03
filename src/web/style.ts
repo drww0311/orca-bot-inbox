@@ -15,6 +15,9 @@ export const STYLES = `
   --font-sans: var(--orca-font-sans, "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
   --font-mono: var(--orca-font-mono, "SF Mono", SFMono-Regular, ui-monospace, "Cascadia Code", Menlo, Consolas, "Liberation Mono", monospace);
   --needs: #f59e0b;
+  --confirm-fg: #f3b35c;
+  --confirm-bg: color-mix(in srgb, var(--needs) 14%, transparent);
+  --confirm-border: color-mix(in srgb, var(--needs) 34%, transparent);
   --progress: #eab308;
   --waiting: #8b93a7;
   --success: #22c55e;
@@ -22,7 +25,7 @@ export const STYLES = `
   --hover-solid: color-mix(in srgb, var(--orca-accent, #404040) 55%, var(--surface));
   color-scheme: dark;
 }
-:root.light { --needs: #d97706; --progress: #ca8a04; --waiting: #6b7280; --success: #16a34a; --fresh: #2563eb; color-scheme: light; }
+:root.light { --needs: #d97706; --confirm-fg: #b45309; --confirm-bg: color-mix(in srgb, var(--needs) 11%, transparent); --confirm-border: color-mix(in srgb, var(--needs) 32%, transparent); --progress: #ca8a04; --waiting: #6b7280; --success: #16a34a; --fresh: #2563eb; color-scheme: light; }
 * { box-sizing: border-box; }
 ::-webkit-scrollbar { width: 10px; }
 ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted-fg) 30%, transparent); border: 3px solid transparent; border-radius: 999px; background-clip: padding-box; }
@@ -57,6 +60,7 @@ main { padding: 10px 8px 16px; display: flex; flex-direction: column; gap: 12px;
 .bot.all { color: var(--muted-fg); font-size: 11px; font-weight: 600; width: auto; padding: 0 9px; }
 .bot.all[aria-pressed="true"] { color: var(--fg); }
 .bot .count { position: absolute; top: -2px; right: -3px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--needs); color: #1c1200; font-size: 9.5px; font-weight: 700; line-height: 15px; text-align: center; box-shadow: 0 0 0 2px var(--surface); }
+.bot .unread-dot { position: absolute; bottom: 1px; right: 1px; width: 7px; height: 7px; border-radius: 50%; background: var(--fresh); box-shadow: 0 0 0 2px var(--surface); pointer-events: none; }
 .avatar { flex: none; display: block; border-radius: 7px; object-fit: cover; background: var(--muted); }
 .avatar.fallback { display: grid; place-items: center; color: var(--muted-fg); font-size: 11px; font-weight: 600; }
 
@@ -91,6 +95,7 @@ main { padding: 10px 8px 16px; display: flex; flex-direction: column; gap: 12px;
 .chip.overdue { border-color: transparent; background: color-mix(in srgb, var(--destructive) 22%, transparent); color: var(--destructive); }
 .chip.danger { border-color: transparent; background: color-mix(in srgb, var(--destructive) 22%, transparent); color: var(--destructive); }
 .chip.success { border-color: transparent; background: color-mix(in srgb, var(--success) 18%, transparent); color: var(--fg); }
+.chip.confirm { border-color: var(--confirm-border); background: var(--confirm-bg); color: var(--confirm-fg); }
 .chip.muted { background: none; color: var(--muted-fg); }
 .more { margin: 2px 0 0 44px; font-weight: 500; padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted-fg); font-size: 11px; text-align: left; cursor: pointer; align-self: flex-start; }
 .more:hover { background: var(--hover); color: var(--fg); }
@@ -110,7 +115,9 @@ li.expanded .item .title { font-size: 13px; font-weight: 600; }
 .who strong { color: var(--fg); font-weight: 600; }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--waiting); flex: none; }
 .dot.needs_you { background: var(--needs); }
+.dot.confirm { background: var(--confirm-fg); }
 .dot.in_progress { background: var(--progress); }
+.confirm-note { margin: 0; padding: 6px 9px; border: 1px solid var(--confirm-border); border-radius: 6px; background: var(--confirm-bg); color: var(--confirm-fg); font-size: 11.5px; font-weight: 500; }
 .ask-block { display: flex; flex-direction: column; gap: 8px; padding: 11px 12px 10px; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, #000 32%, var(--surface)); }
 .q { margin: 0; font-size: 14.5px; font-weight: 600; line-height: 1.35; letter-spacing: -.005em; overflow-wrap: anywhere; }
 .q.waits { font-size: 13px; font-weight: 500; }

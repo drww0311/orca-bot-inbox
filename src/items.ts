@@ -1,5 +1,5 @@
 // Pure logic shared by the worker (reading the CLI's JSON) and the panel (grouping and sorting).
-import type { BotItem, Deadline, ItemStatus, LinkedPr } from './protocol'
+import type { BotItem, ChatActivity, Deadline, ItemChat, ItemLink, ItemStatus, LinkedPr } from './protocol'
 import { language, t, type RelativeDay } from './i18n.ts'
 
 /** The open statuses, in the order the panel shows their groups. */
@@ -200,7 +200,7 @@ type RawItem = {
   createdAt?: unknown
   question?: { eventId?: unknown; text?: unknown; gist?: unknown; decisions?: unknown } | null
   wait?: { text?: unknown } | null
-  chat?: { id?: unknown } | null
+  chat?: { id?: unknown; kind?: unknown; title?: unknown } | null
   links?: unknown
   snoozedUntil?: unknown
 }
@@ -208,6 +208,7 @@ type RawItem = {
 type RawLink = {
   kind?: unknown
   ref?: unknown
+  state?: unknown
   pr?: { url?: unknown; title?: unknown; state?: unknown; checks?: unknown } | null
 }
 
@@ -244,6 +245,93 @@ export function linkedPrs(links: unknown): LinkedPr[] {
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null)
 
+/** Normalizes a chat ID across `chat:` / `orca_session_id:` prefixes so item chats match `worktree ps`. */
+export function normalizeChatId(id: string): string {
+  return id
+    .trim()
+    .replace(/^chat:/, '')
+    .replace(/^orca_session_id:/, '')
+}
+
+/** Keeps the item's links (`kind`, `ref`, `state`), notably `dispatch` links for live worker detection. */
+export function itemLinks(links: unknown): ItemLink[] {
+  if (!Array.isArray(links)) return []
+  return (links as RawLink[]).flatMap((link) => {
+    const kind = text(link?.kind)
+    if (!kind) return []
+    return [{ kind, ref: text(link.ref), state: text(link.state) }]
+  })
+}
+
+function itemChatOf(raw: RawItem['chat']): ItemChat | null {
+  const id = text(raw?.id)
+  if (!id) return null
+  return { id, kind: text(raw?.kind), title: text(raw?.title) }
+}
+
+/** True when at least one linked worker dispatch is actively working. */
+export function hasWorkingDispatch(item: Pick<BotItem, 'links'>): boolean {
+  return item.links.some((link) => link.kind === 'dispatch' && link.state === 'working')
+}
+
+/** Looks up the item's chat runtime state from `worktree ps`, or null when unavailable/absent. */
+export function chatActivityOf(
+  item: Pick<BotItem, 'chatId' | 'chat'>,
+  chats: Readonly<Record<string, ChatActivity>> | null | undefined
+): ChatActivity | null {
+  if (!chats) return null
+  const id = item.chat?.id ?? item.chatId
+  if (!id) return null
+  return chats[normalizeChatId(id)] ?? chats[id] ?? null
+}
+
+/** Orca-native unread: unread flag is true while the chat is not actively working (excludes working noise). */
+export function isChatUnread(activity: Pick<ChatActivity, 'state' | 'unread'> | null | undefined): boolean {
+  return activity?.unread === true && activity.state !== 'working'
+}
+
+/** True when the item's linked chat has Orca-native unread activity. */
+export function isItemChatUnread(
+  item: Pick<BotItem, 'chatId' | 'chat'>,
+  chats: Readonly<Record<string, ChatActivity>> | null | undefined
+): boolean {
+  return isChatUnread(chatActivityOf(item, chats))
+}
+
+/** True when the bot has at least one home chat with Orca-native unread activity. */
+export function botHasUnread(bot: string, chats: Readonly<Record<string, ChatActivity>> | null | undefined): boolean {
+  if (!chats) return false
+  return Object.values(chats).some((activity) => activity.bot === bot && isChatUnread(activity))
+}
+
+/**
+ * Immediate (0s) check for a stopped `in_progress` item awaiting owner confirmation:
+ * - status is `in_progress` and not snoozed
+ * - zero linked `dispatch` entries in `working` state
+ * - linked chat is not `working` in `worktree ps` (`done`, `idle`, or absent)
+ * Returns false when `chats` is null (`worktree ps` failed), falling back to standard `in_progress`.
+ */
+export function isConfirmWaiting(
+  item: BotItem,
+  now: number,
+  chats: Readonly<Record<string, ChatActivity>> | null | undefined
+): boolean {
+  if (!chats) return false
+  if (item.status !== 'in_progress' || isSnoozed(item, now)) return false
+  if (hasWorkingDispatch(item)) return false
+  const activity = chatActivityOf(item, chats)
+  return activity?.state !== 'working'
+}
+
+/** True when an item belongs in the `needs_you` attention bucket (either direct `needs_you` or confirm-waiting). */
+export function needsAttention(
+  item: BotItem,
+  now: number,
+  chats: Readonly<Record<string, ChatActivity>> | null | undefined = null
+): boolean {
+  return !isSnoozed(item, now) && (item.status === 'needs_you' || isConfirmWaiting(item, now, chats))
+}
+
 /** What the bot asks: its decisions' own questions, else the gist, else the first line of the text. */
 function questionOf(raw: RawItem['question']): string | null {
   if (!raw) return null
@@ -262,6 +350,7 @@ export function toBotItem(bot: string, raw: RawItem, now = Date.now()): BotItem 
   const question = questionOf(raw.question)
   const waitsOn = status === 'waiting' ? text(raw.wait?.text) : null
   const createdAt = typeof raw.createdAt === 'number' ? raw.createdAt : now
+  const chat = itemChatOf(raw.chat)
   return {
     bot,
     number: raw.number,
@@ -273,7 +362,9 @@ export function toBotItem(bot: string, raw: RawItem, now = Date.now()): BotItem 
     quickReply: status === 'needs_you' ? quickReplyOf(raw.question) : null,
     waitsOn,
     createdAt,
-    chatId: typeof raw.chat?.id === 'string' ? raw.chat.id : null,
+    chatId: chat?.id ?? null,
+    chat,
+    links: itemLinks(raw.links),
     deadline: deadlineOf(now, createdAt, title, question, waitsOn),
     prs: linkedPrs(raw.links),
     snoozedUntil: typeof raw.snoozedUntil === 'number' && raw.snoozedUntil > now ? raw.snoozedUntil : null
@@ -301,17 +392,43 @@ export function applyFilters(items: readonly BotItem[], filters: Filters): BotIt
 
 export type Group = { status: ItemStatus; label: string; items: BotItem[] }
 
-/** Non-empty groups in their fixed order, each sorted by `compareItems`. */
-export function groupItems(items: readonly BotItem[]): Group[] {
-  return STATUSES.map((status) => ({
-    status,
-    label: t().status[status],
-    items: items.filter((item) => item.status === status).sort(compareItems)
-  })).filter((group) => group.items.length > 0)
+/**
+ * Non-empty groups in their fixed order, each sorted by `compareItems`.
+ * Under Plan B, confirm-waiting `in_progress` items fold into `needs_you` below direct `needs_you`
+ * items and are excluded from `in_progress`.
+ */
+export function groupItems(
+  items: readonly BotItem[],
+  now = Date.now(),
+  chats: Readonly<Record<string, ChatActivity>> | null = null
+): Group[] {
+  return STATUSES.map((status) => {
+    let grouped: BotItem[]
+    if (status === 'needs_you') {
+      const direct = items.filter((item) => item.status === 'needs_you').sort(compareItems)
+      const confirm = items.filter((item) => isConfirmWaiting(item, now, chats)).sort(compareItems)
+      grouped = [...direct, ...confirm]
+    } else if (status === 'in_progress') {
+      grouped = items
+        .filter((item) => item.status === 'in_progress' && !isConfirmWaiting(item, now, chats))
+        .sort(compareItems)
+    } else {
+      grouped = items.filter((item) => item.status === status).sort(compareItems)
+    }
+    return {
+      status,
+      label: t().status[status],
+      items: grouped
+    }
+  }).filter((group) => group.items.length > 0)
 }
 
-export function needsYou(items: readonly BotItem[]): { count: number; oldestAt: number | null } {
-  const waiting = items.filter((item) => item.status === 'needs_you')
+export function needsYou(
+  items: readonly BotItem[],
+  now = Date.now(),
+  chats: Readonly<Record<string, ChatActivity>> | null = null
+): { count: number; oldestAt: number | null } {
+  const waiting = items.filter((item) => item.status === 'needs_you' || isConfirmWaiting(item, now, chats))
   const oldestAt = waiting.length ? Math.min(...waiting.map((item) => item.createdAt)) : null
   return { count: waiting.length, oldestAt }
 }

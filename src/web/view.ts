@@ -1,8 +1,20 @@
 // What the panel draws, computed from the board and the person's choices, with no DOM: tested in Node.
-import { ageLabel, applyFilters, choices, groupItems, isSnoozed, needsYou, whenLabel } from '../items'
+import {
+  ageLabel,
+  applyFilters,
+  botHasUnread,
+  choices,
+  groupItems,
+  isConfirmWaiting,
+  isItemChatUnread,
+  isSnoozed,
+  needsAttention,
+  needsYou,
+  whenLabel
+} from '../items'
 import { language, t } from '../i18n'
 
-export { isSnoozed }
+export { botHasUnread, isConfirmWaiting, isItemChatUnread, isSnoozed }
 import type { Board, BotItem, ItemStatus, LinkedPr } from '../protocol'
 
 /** Rows shown before "Show N more": more for what waits on you, so the folded headers stay near. */
@@ -19,7 +31,7 @@ export type Choices = {
   uncapped: GroupKey[]
 }
 
-export type BotChip = { name: string; avatar: string | null; needsYou: number; open: number }
+export type BotChip = { name: string; avatar: string | null; needsYou: number; open: number; hasUnread: boolean }
 
 export type GroupView = {
   status: GroupKey
@@ -49,8 +61,9 @@ function botChips(board: Board): BotChip[] {
       return {
         name,
         avatar: board.avatars[name] ?? null,
-        needsYou: own.filter((item) => item.status === 'needs_you' && !isSnoozed(item, board.loadedAt)).length,
-        open: own.length
+        needsYou: own.filter((item) => needsAttention(item, board.loadedAt, board.chats)).length,
+        open: own.length,
+        hasUnread: botHasUnread(name, board.chats)
       }
     })
     .sort((a, b) => b.needsYou - a.needsYou || a.name.localeCompare(b.name, language()))
@@ -66,10 +79,11 @@ export function buildView(board: Board, chosen: Choices): View {
   const snoozed = filtered
     .filter((item) => isSnoozed(item, now))
     .sort((a, b) => (a.snoozedUntil ?? 0) - (b.snoozedUntil ?? 0) || a.number - b.number)
-  const { count, oldestAt } = needsYou(shown)
-  const waitingBots = new Set(shown.filter((item) => item.status === 'needs_you').map((item) => item.bot)).size
+  const { count, oldestAt } = needsYou(shown, now, board.chats)
+  const waitingBots = new Set(shown.filter((item) => needsAttention(item, now, board.chats)).map((item) => item.bot))
+    .size
   const sections: { status: GroupKey; label: string; items: BotItem[] }[] = [
-    ...groupItems(shown),
+    ...groupItems(shown, now, board.chats),
     ...(snoozed.length ? [{ status: 'snoozed' as const, label: t().snoozedGroup, items: snoozed }] : [])
   ]
   const groups = sections.map((group) => {

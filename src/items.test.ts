@@ -4,9 +4,14 @@ import {
   ageLabel,
   whenLabel,
   applyFilters,
+  botHasUnread,
   choices,
   dateMention,
   deadlineOf,
+  hasWorkingDispatch,
+  isChatUnread,
+  isConfirmWaiting,
+  isItemChatUnread,
   shorten,
   groupItems,
   needsYou,
@@ -104,7 +109,8 @@ test('a CLI row keeps what the item shows and drops closed items', () => {
     title: 'Kinkslap : envoyer les e-mails',
     createdAt: NOW - 3 * DAY,
     description: 'not shown',
-    chat: { id: 'chat-9' },
+    chat: { id: 'chat-9', kind: 'chat', title: 'Kinkslap' },
+    links: [{ kind: 'dispatch', ref: 'ctx_1', state: 'working' }],
     question: {
       text: 'Long context\n\nComment je déclare ?\n   - Plus tard',
       gist: 'Long context',
@@ -121,6 +127,8 @@ test('a CLI row keeps what the item shows and drops closed items', () => {
     waitsOn: null,
     createdAt: NOW - 3 * DAY,
     chatId: 'chat-9',
+    chat: { id: 'chat-9', kind: 'chat', title: 'Kinkslap' },
+    links: [{ kind: 'dispatch', ref: 'ctx_1', state: 'working' }],
     deadline: null,
     prs: [],
     snoozedUntil: null,
@@ -312,4 +320,111 @@ test('Japanese groups, ages, dates and deadlines', async () => {
     assert.equal(mention('due by Nov 20'), '期限超過 11/20')
     assert.equal(deadlineOf(NOW, NOW - 5 * DAY, '明日確認する'), null)
   })
+})
+
+test('confirm-waiting is detected immediately when an in_progress item has no working dispatch and no working chat', () => {
+  const chats = {
+    'chat-done': { bot: 'メインBot', state: 'done', unread: false },
+    'chat-idle': { bot: 'メインBot', state: 'idle', unread: false },
+    'chat-working': { bot: 'メインBot', state: 'working', unread: true }
+  }
+  // immediate (createdAt === NOW): done / idle / absent chat all trigger confirm-waiting
+  assert.equal(
+    isConfirmWaiting(item({ number: 1, status: 'in_progress', createdAt: NOW, chatId: 'chat-done' }), NOW, chats),
+    true
+  )
+  assert.equal(
+    isConfirmWaiting(item({ number: 2, status: 'in_progress', createdAt: NOW, chatId: 'chat-idle' }), NOW, chats),
+    true
+  )
+  assert.equal(
+    isConfirmWaiting(item({ number: 3, status: 'in_progress', createdAt: NOW, chatId: 'chat-missing' }), NOW, chats),
+    true
+  )
+  assert.equal(
+    isConfirmWaiting(item({ number: 4, status: 'in_progress', createdAt: NOW, chatId: null }), NOW, chats),
+    true
+  )
+  // prefix-normalized chatId matches worktree ps session ID
+  assert.equal(
+    isConfirmWaiting(
+      item({ number: 5, status: 'in_progress', chatId: 'chat:orca_session_id:chat-working' }),
+      NOW,
+      chats
+    ),
+    false
+  )
+  // active working dispatch keeps the item in progress even if the bot chat itself is done
+  const withWorker = item({
+    number: 6,
+    status: 'in_progress',
+    chatId: 'chat-done',
+    links: [{ kind: 'dispatch', ref: 'ctx_1', state: 'working' }]
+  })
+  assert.equal(hasWorkingDispatch(withWorker), true)
+  assert.equal(isConfirmWaiting(withWorker, NOW, chats), false)
+  // settled dispatch does not block confirm-waiting
+  const settledWorker = item({
+    number: 7,
+    status: 'in_progress',
+    chatId: 'chat-done',
+    links: [{ kind: 'dispatch', ref: 'ctx_1', state: 'done' }]
+  })
+  assert.equal(isConfirmWaiting(settledWorker, NOW, chats), true)
+  // snoozed, non-in_progress, or worktree ps unavailable (chats === null) do not trigger confirm-waiting
+  assert.equal(
+    isConfirmWaiting(
+      item({ number: 8, status: 'in_progress', chatId: 'chat-done', snoozedUntil: NOW + DAY }),
+      NOW,
+      chats
+    ),
+    false
+  )
+  assert.equal(isConfirmWaiting(item({ number: 9, status: 'waiting', chatId: 'chat-done' }), NOW, chats), false)
+  assert.equal(isConfirmWaiting(item({ number: 10, status: 'in_progress', chatId: 'chat-done' }), NOW, null), false)
+})
+
+test('groupItems places confirm-waiting below direct needs_you and removes it from in_progress', () => {
+  const chats = {
+    'c-done': { bot: 'メインBot', state: 'done', unread: false },
+    'c-work': { bot: 'メインBot', state: 'working', unread: false }
+  }
+  const groups = groupItems(
+    [
+      // older confirm-waiting item must still appear below newer direct needs_you item
+      item({ number: 1, status: 'in_progress', chatId: 'c-done', createdAt: NOW - 10 * DAY }),
+      item({ number: 2, status: 'needs_you', createdAt: NOW - DAY }),
+      item({ number: 3, status: 'in_progress', chatId: 'c-done', createdAt: NOW - 3 * DAY }),
+      item({ number: 4, status: 'in_progress', chatId: 'c-work', createdAt: NOW - 2 * DAY }),
+      item({ number: 5, status: 'needs_you', createdAt: NOW - 5 * DAY })
+    ],
+    NOW,
+    chats
+  )
+  assert.deepEqual(
+    groups.map((group) => [group.status, group.items.map((row) => row.number)]),
+    [
+      ['needs_you', [5, 2, 1, 3]],
+      ['in_progress', [4]]
+    ]
+  )
+})
+
+test('native unread excludes working noise and reflects bot-level and item-level unread state', () => {
+  const chats = {
+    'c-unread': { bot: 'メインBot', state: 'done', unread: true },
+    'c-working-unread': { bot: '作業Bot', state: 'working', unread: true },
+    'c-read': { bot: '待機Bot', state: 'done', unread: false }
+  }
+  assert.equal(isChatUnread(chats['c-unread']), true)
+  assert.equal(isChatUnread(chats['c-working-unread']), false)
+  assert.equal(isChatUnread(chats['c-read']), false)
+  assert.equal(botHasUnread('メインBot', chats), true)
+  assert.equal(botHasUnread('作業Bot', chats), false)
+  assert.equal(botHasUnread('待機Bot', chats), false)
+  assert.equal(botHasUnread('メインBot', null), false)
+  assert.equal(isItemChatUnread(item({ number: 1, chatId: 'c-unread' }), chats), true)
+  assert.equal(isItemChatUnread(item({ number: 2, chatId: 'c-working-unread' }), chats), false)
+  assert.equal(isItemChatUnread(item({ number: 3, chatId: 'c-read' }), chats), false)
+  assert.equal(isItemChatUnread(item({ number: 4, chatId: null }), chats), false)
 })
