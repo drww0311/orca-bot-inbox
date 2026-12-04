@@ -26,7 +26,18 @@ test('defines subdued amber confirm-waiting badge for dark and light themes and 
     /\.chip\.confirm\s*\{\s*border-color:\s*var\(--confirm-border\);\s*background:\s*var\(--confirm-bg\);\s*color:\s*var\(--confirm-fg\);\s*\}/
   )
   assert.match(STYLES, /\.confirm-note\s*\{[^}]*background:\s*var\(--confirm-bg\);/)
-  // count sits at top-right; unread dot sits at bottom-right so they never overlap
-  assert.match(STYLES, /\.bot \.count\s*\{[^}]*top:\s*-2px;\s*right:\s*-3px;/)
-  assert.match(STYLES, /\.bot \.unread-dot\s*\{[^}]*bottom:\s*1px;\s*right:\s*1px;[^}]*background:\s*var\(--fresh\);/)
+  // bot strip keeps spacing between tiles and anchors the blue unread dot cleanly on the avatar's bottom-right corner
+  assert.match(STYLES, /\.bots\s*\{[^}]*gap:\s*6px;/)
+  assert.match(
+    STYLES,
+    /\.bot-avatar\s*\{\s*position:\s*relative;\s*display:\s*block;\s*width:\s*26px;\s*height:\s*26px;\s*\}/
+  )
+  assert.match(STYLES, /\.bot \.count\s*\{[^}]*top:\s*-2px;\s*right:\s*-2px;/)
+  assert.match(STYLES, /\.bot \.unread-dot\s*\{[^}]*bottom:\s*-1px;\s*right:\s*-1px;[^}]*background:\s*var\(--fresh\);/)
+  assert.match(
+    STYLES,
+    /\.bot:hover \.unread-dot,\s*\.bot\[aria-pressed="true"\] \.unread-dot\s*\{[^}]*var\(--hover-solid\);/
+  )
+  // row unread dot uses the same single blue token (--fresh)
+  assert.match(STYLES, /\.fresh\s*\{[^}]*background:\s*var\(--fresh\);/)
 })

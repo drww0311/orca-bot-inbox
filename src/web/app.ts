@@ -11,7 +11,7 @@ import {
   buildView,
   DEFAULT_OPEN,
   isConfirmWaiting,
-  isItemChatUnread,
+  isItemUnread,
   isSnoozed,
   moreLabel,
   prSummary,
@@ -22,7 +22,6 @@ import {
 } from './view'
 
 const REFRESH_EVERY_MS = 3 * 60_000
-const SEEN_KEY = 'seen'
 /** How long a reply sent from a row can still be taken back. */
 const UNDO_MS = 4_000
 const FIRST_READ_RETRIES = 3
@@ -140,9 +139,11 @@ function BotStrip({
           aria-label=${strings.botLabel(bot.name, bot.needsYou, bot.hasUnread)}
           onClick=${() => onPick(current === bot.name ? null : bot.name)}
         >
-          <${Avatar} name=${bot.name} src=${bot.avatar} size=${26} />
+          <span class="bot-avatar">
+            <${Avatar} name=${bot.name} src=${bot.avatar} size=${26} />
+            ${bot.hasUnread ? html`<span class="unread-dot" aria-hidden="true"></span>` : null}
+          </span>
           ${bot.needsYou ? html`<span class="count" aria-hidden="true">${bot.needsYou}</span>` : null}
-          ${bot.hasUnread ? html`<span class="unread-dot" aria-hidden="true"></span>` : null}
         </button>`
     )}
   </div>`
@@ -576,13 +577,12 @@ function Row({
   now,
   showBot,
   confirmWaiting,
-  chatUnread,
+  unread,
   expanded,
   detail,
   openNote,
   folds,
   snoozedHere,
-  fresh,
   quick,
   selected,
   onToggle,
@@ -596,13 +596,12 @@ function Row({
   now: number
   showBot: boolean
   confirmWaiting: boolean
-  chatUnread: boolean
+  unread: boolean
   expanded: boolean
   detail: DetailState | undefined
   openNote: string | null
   folds: { open: FocusRequest['open']; seq: number } | null
   snoozedHere: boolean
-  fresh: boolean
   quick: QuickState | undefined
   selected: boolean
   onToggle: () => void
@@ -613,7 +612,6 @@ function Row({
 }) {
   // what waits on you (including confirm-waiting) gets a bar under the row, shown on hover or keyboard focus
   const triage = !expanded && (item.status === 'needs_you' || confirmWaiting) && !isSnoozed(item, now)
-  const showUnread = chatUnread || fresh
   const ask = askOf(item)
   // the pull request that most needs a look stands for all of them on the row
   const lead = [...item.prs].sort((a, b) => prSummary(a).rank - prSummary(b).rank)[0]
@@ -633,7 +631,7 @@ function Row({
       <${Avatar} name=${item.bot} src=${avatar} size=${28} />
       <span class="text">
         <span class=${`title ${expanded ? '' : 'clamp1'}`}
-          >${showUnread ? html`<span class="fresh" title=${chatUnread ? strings.unreadChat : strings.newSince}><span class="visually-hidden">${chatUnread ? strings.unreadPrefix : strings.newPrefix}</span></span>` : null}<span
+          >${unread ? html`<span class="fresh" title=${strings.unreadChat}><span class="visually-hidden">${strings.unreadPrefix}</span></span>` : null}<span
             class="number tabular"
             >${item.number}</span
           >${item.title}</span
@@ -752,7 +750,6 @@ function Row({
 type QuickState = 'pending' | 'sending' | 'sent' | { error: string }
 
 type RowActions = {
-  fresh: (item: BotItem) => boolean
   quick: (item: BotItem) => QuickState | undefined
   onQuick: (item: BotItem) => void
   onUndo: (item: BotItem) => void
@@ -800,13 +797,12 @@ function Group({
                     now=${board.loadedAt}
                     showBot=${showBot}
                     confirmWaiting=${isConfirmWaiting(item, board.loadedAt, board.chats)}
-                    chatUnread=${isItemChatUnread(item, board.chats)}
+                    unread=${isItemUnread(item, board.loadedAt, board.chats)}
                     expanded=${actions.expanded === item.number}
                     detail=${actions.details[item.number]}
                     openNote=${actions.openNote?.number === item.number ? actions.openNote.text : null}
                     folds=${actions.foldsOpen?.number === item.number ? actions.foldsOpen : null}
                     snoozedHere=${board.snoozedHere.includes(item.number)}
-                    fresh=${actions.fresh(item)}
                     quick=${actions.quick(item)}
                     selected=${actions.selected === item.number}
                     onToggle=${() => actions.onToggle(item)}
@@ -865,46 +861,6 @@ export function App() {
     }
   }
 
-  // unread: a card whose current question was never opened, answered or set aside here
-  const [seen, setSeen] = useState<Record<string, string> | null>(null)
-  const seenKey = (item: BotItem) => item.questionId ?? `${item.status}:${item.createdAt}`
-  const isFresh = (item: BotItem) =>
-    seen !== null &&
-    item.status === 'needs_you' &&
-    !isSnoozed(item, Date.now()) &&
-    seen[String(item.number)] !== seenKey(item)
-  function markSeen(item: BotItem): void {
-    setSeen((all) => {
-      if (!all || all[String(item.number)] === seenKey(item)) return all
-      const next = { ...all, [String(item.number)]: seenKey(item) }
-      void orca.host.call('storage.set', { key: SEEN_KEY, value: next }).catch(() => undefined)
-      return next
-    })
-  }
-  // null until read; 'first' when the store never held anything, so what already waits starts read
-  const [seenState, setSeenState] = useState<'loading' | 'first' | 'ready' | 'unavailable'>('loading')
-  useEffect(() => {
-    orca.host.call('storage.get', { key: SEEN_KEY }).then(
-      (stored) => {
-        const value = stored.value
-        const valid = value && typeof value === 'object' && !Array.isArray(value)
-        setSeen(valid ? (value as Record<string, string>) : {})
-        setSeenState(valid ? 'ready' : 'first')
-      },
-      // without the store, nothing is marked unread rather than everything
-      () => setSeenState('unavailable')
-    )
-  }, [])
-  useEffect(() => {
-    if (seenState !== 'first' || !board) return
-    const first = Object.fromEntries(
-      board.items.filter((item) => item.status === 'needs_you').map((item) => [String(item.number), seenKey(item)])
-    )
-    setSeen(first)
-    setSeenState('ready')
-    void orca.host.call('storage.set', { key: SEEN_KEY, value: first }).catch(() => undefined)
-  }, [board, seenState])
-
   // a reply from the row leaves after a few seconds, so a slip of the finger can still be taken back
   const [quick, setQuick] = useState<Record<string, QuickState>>({})
   const quickKey = (item: BotItem) => `${item.number}:${item.questionId ?? ''}`
@@ -917,7 +873,6 @@ export function App() {
   function quickAnswer(item: BotItem): void {
     const key = quickKey(item)
     if (!item.quickReply || quick[key]) return
-    markSeen(item)
     setQuick((all) => ({ ...all, [key]: 'pending' }))
     timers.current[key] = setTimeout(() => void deliver(item, key), UNDO_MS)
   }
@@ -959,7 +914,6 @@ export function App() {
 
   async function toggleItem(item: BotItem): Promise<void> {
     if (expanded === item.number) return setExpanded(null)
-    markSeen(item)
     setExpanded(item.number)
     setOpenNote(null)
     if (details[item.number]?.status === 'ready') return
@@ -984,7 +938,6 @@ export function App() {
   }
 
   async function snooze(item: BotItem, until: number | null): Promise<void> {
-    if (until !== null) markSeen(item)
     try {
       setBoard(await orca.plugin.request('item.snooze', { number: item.number, until }))
       // set aside, it leaves its group: fold it rather than follow it to Snoozed
@@ -1141,13 +1094,12 @@ export function App() {
     </main>`
   }
 
-  const fresh = board.items.filter((item) => isFresh(item) && !isSnoozed(item, board.loadedAt))
   return html`<main>
     <div class="header">
       <div style="flex:1;min-width:0">
         <p class="headline">${view.headline ?? (view.bot ? strings.nothingFor(view.bot) : strings.nothing)}</p>
         <p class="since">
-          ${fresh.length ? html`<strong class="fresh-count">${strings.unread(fresh.length)}</strong>${view.since ? ' · ' : ''}` : null}${view.since ? (fresh.length ? view.since.charAt(0).toLowerCase() + view.since.slice(1) : view.since) : fresh.length ? null : strings.carryOn}
+          ${view.unreadCount ? html`<strong class="fresh-count">${strings.unread(view.unreadCount)}</strong>${view.since ? ' · ' : ''}` : null}${view.since ? (view.unreadCount ? view.since.charAt(0).toLowerCase() + view.since.slice(1) : view.since) : view.unreadCount ? null : strings.carryOn}
         </p>
       </div>
       <button
@@ -1208,7 +1160,6 @@ export function App() {
                   details,
                   openNote,
                   foldsOpen,
-                  fresh: isFresh,
                   quick: (item: BotItem) => quick[quickKey(item)],
                   onQuick: quickAnswer,
                   onUndo: undoQuick,

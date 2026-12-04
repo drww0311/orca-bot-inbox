@@ -7,6 +7,7 @@ import {
   groupItems,
   isConfirmWaiting,
   isItemChatUnread,
+  isItemUnread,
   isSnoozed,
   needsAttention,
   needsYou,
@@ -14,7 +15,7 @@ import {
 } from '../items'
 import { language, t } from '../i18n'
 
-export { botHasUnread, isConfirmWaiting, isItemChatUnread, isSnoozed }
+export { botHasUnread, isConfirmWaiting, isItemChatUnread, isItemUnread, isSnoozed }
 import type { Board, BotItem, ItemStatus, LinkedPr } from '../protocol'
 
 /** Rows shown before "Show N more": more for what waits on you, so the folded headers stay near. */
@@ -47,6 +48,7 @@ export type GroupView = {
 export type View = {
   headline: string | null
   since: string | null
+  unreadCount: number
   bots: BotChip[]
   bot: string | null
   groups: GroupView[]
@@ -55,15 +57,16 @@ export type View = {
 
 /** The bots in the strip: those with something waiting on you first, then by name. */
 function botChips(board: Board): BotChip[] {
+  const now = board.loadedAt
   return choices(board.items.map((item) => item.bot))
     .map((name) => {
       const own = board.items.filter((item) => item.bot === name)
       return {
         name,
         avatar: board.avatars[name] ?? null,
-        needsYou: own.filter((item) => needsAttention(item, board.loadedAt, board.chats)).length,
+        needsYou: own.filter((item) => needsAttention(item, now, board.chats)).length,
         open: own.length,
-        hasUnread: botHasUnread(name, board.chats)
+        hasUnread: botHasUnread(name, own, now, board.chats)
       }
     })
     .sort((a, b) => b.needsYou - a.needsYou || a.name.localeCompare(b.name, language()))
@@ -80,6 +83,7 @@ export function buildView(board: Board, chosen: Choices): View {
     .filter((item) => isSnoozed(item, now))
     .sort((a, b) => (a.snoozedUntil ?? 0) - (b.snoozedUntil ?? 0) || a.number - b.number)
   const { count, oldestAt } = needsYou(shown, now, board.chats)
+  const unreadCount = shown.filter((item) => isItemUnread(item, now, board.chats)).length
   const waitingBots = new Set(shown.filter((item) => needsAttention(item, now, board.chats)).map((item) => item.bot))
     .size
   const sections: { status: GroupKey; label: string; items: BotItem[] }[] = [
@@ -114,6 +118,7 @@ export function buildView(board: Board, chosen: Choices): View {
         : now - oldestAt < 7 * 86_400_000
           ? strings.oldestFor(ageLabel(oldestAt, now))
           : strings.oldestSince(whenLabel(oldestAt, now)),
+    unreadCount,
     bots,
     bot,
     groups,

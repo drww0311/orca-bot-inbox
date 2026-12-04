@@ -15,12 +15,14 @@ test('reads every bot, follows cursors, reads worktree ps once, and names a bot 
             botHome: true,
             bot: 'Cofounder',
             worktreeId: 'folder:cofounder',
+            unread: true,
             agents: [{ orcaSessionId: 'chat-1', state: 'done', activity: { unread: true } }]
           },
           {
             botHome: false,
             bot: 'Cofounder',
             worktreeId: 'wt:worker',
+            unread: true,
             agents: [{ orcaSessionId: 'worker-1', state: 'done', activity: { unread: true } }]
           }
         ]
@@ -75,27 +77,38 @@ test('loadBoard falls back cleanly when worktree ps fails, keeping items intact'
   )
 })
 
-test('parseWorktreeChats extracts only botHome workspaces and merges duplicate session entries safely', () => {
+test('parseWorktreeChats extracts only botHome workspaces and requires worktree.unread for unread chats', () => {
   const chats = parseWorktreeChats({
     worktrees: [
       {
         botHome: true,
         bot: 'メインBot',
+        unread: true,
         agents: [
           { orcaSessionId: 'orca_session_id:sess-1', state: 'done', activity: { unread: true } },
-          { orcaSessionId: 'sess-2', state: 'working', activity: { unread: true } }
+          { orcaSessionId: 'sess-2', state: 'working', activity: { unread: true } },
+          { orcaSessionId: 'sess-3', state: 'done', activity: { unread: false } }
         ]
+      },
+      {
+        botHome: true,
+        bot: '社内資料Bot',
+        unread: false,
+        agents: [{ orcaSessionId: 'stale-home', state: 'done', activity: { unread: true } }]
       },
       {
         botHome: false,
         bot: 'メインBot',
+        unread: true,
         agents: [{ orcaSessionId: 'worker-ignored', state: 'done', activity: { unread: true } }]
       }
     ]
   })
   assert.deepEqual(chats, {
     'sess-1': { bot: 'メインBot', state: 'done', unread: true },
-    'sess-2': { bot: 'メインBot', state: 'working', unread: true }
+    'sess-2': { bot: 'メインBot', state: 'working', unread: true },
+    'sess-3': { bot: 'メインBot', state: 'done', unread: false },
+    'stale-home': { bot: '社内資料Bot', state: 'done', unread: false }
   })
 })
 

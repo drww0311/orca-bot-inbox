@@ -8,7 +8,8 @@ export const STATUSES: readonly ItemStatus[] = ['needs_you', 'in_progress', 'wai
 const OPEN = new Set<string>(STATUSES)
 
 /** Set aside and not back yet: out of what waits on you until its day comes. */
-export const isSnoozed = (item: BotItem, now: number) => item.snoozedUntil !== null && item.snoozedUntil > now
+export const isSnoozed = (item: Pick<BotItem, 'snoozedUntil'>, now: number) =>
+  item.snoozedUntil !== null && item.snoozedUntil > now
 
 const MONTH_NAMES = [
   'janvier',
@@ -298,10 +299,24 @@ export function isItemChatUnread(
   return isChatUnread(chatActivityOf(item, chats))
 }
 
-/** True when the bot has at least one home chat with Orca-native unread activity. */
-export function botHasUnread(bot: string, chats: Readonly<Record<string, ChatActivity>> | null | undefined): boolean {
+/** True when the item is not snoozed and its linked chat has Orca-native unread activity. */
+export function isItemUnread(
+  item: Pick<BotItem, 'chatId' | 'chat' | 'snoozedUntil'>,
+  now: number,
+  chats: Readonly<Record<string, ChatActivity>> | null | undefined
+): boolean {
+  return !isSnoozed(item, now) && isItemChatUnread(item, chats)
+}
+
+/** True when the bot has at least one non-snoozed open item whose linked chat is unread. */
+export function botHasUnread(
+  bot: string,
+  items: readonly Pick<BotItem, 'bot' | 'chatId' | 'chat' | 'snoozedUntil'>[],
+  now: number,
+  chats: Readonly<Record<string, ChatActivity>> | null | undefined
+): boolean {
   if (!chats) return false
-  return Object.values(chats).some((activity) => activity.bot === bot && isChatUnread(activity))
+  return items.some((item) => item.bot === bot && isItemUnread(item, now, chats))
 }
 
 /**

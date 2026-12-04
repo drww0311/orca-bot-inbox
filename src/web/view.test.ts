@@ -1,7 +1,16 @@
 import { assert, test } from 'orca/testing'
 import type { Board, LinkedPr } from '../protocol'
 import { DAY, NOW, inLanguage, item } from '../test-fixtures'
-import { buildView, DEFAULT_OPEN, moreLabel, NEEDS_YOU_CAP, prSummary, ROW_CAP, snoozeChoices } from './view'
+import {
+  buildView,
+  DEFAULT_OPEN,
+  isItemUnread,
+  moreLabel,
+  NEEDS_YOU_CAP,
+  prSummary,
+  ROW_CAP,
+  snoozeChoices
+} from './view'
 
 const board = (items: Board['items'], avatars: Board['avatars'] = {}, chats: Board['chats'] = null): Board => ({
   loadedAt: NOW,
@@ -237,6 +246,7 @@ test('Plan B folds confirm-waiting into needs_you below direct needs_you, snooze
   await inLanguage('ja', () => {
     const view = buildView(data, chosen)
     assert.equal(view.headline, '要対応 2件')
+    assert.equal(view.unreadCount, 1)
     assert.deepEqual(
       view.groups.map((group) => [group.status, group.rows.map((row) => row.number)]),
       [
@@ -254,6 +264,44 @@ test('Plan B folds confirm-waiting into needs_you below direct needs_you, snooze
       ]
     )
   })
+})
+
+test('header unreadCount, bot strip hasUnread, and row unread stay strictly aligned across filters and snoozes', () => {
+  const chats = {
+    'c-main-unread': { bot: 'メインBot', state: 'done', unread: true },
+    'c-main-read': { bot: 'メインBot', state: 'done', unread: false },
+    'c-docs-orphan': { bot: '社内資料Bot', state: 'done', unread: true },
+    'c-docs-read': { bot: '社内資料Bot', state: 'done', unread: false },
+    'c-snoozed-unread': { bot: '日報Bot', state: 'done', unread: true }
+  }
+  const data = board(
+    [
+      item({ number: 67, bot: 'メインBot', status: 'needs_you', chatId: 'c-main-read' }),
+      item({ number: 68, bot: 'メインBot', status: 'in_progress', chatId: 'c-main-unread' }),
+      item({ number: 58, bot: '社内資料Bot', status: 'needs_you', chatId: 'c-docs-read' }),
+      item({ number: 70, bot: '日報Bot', status: 'needs_you', chatId: 'c-snoozed-unread', snoozedUntil: NOW + DAY })
+    ],
+    {},
+    chats
+  )
+  const allView = buildView(data, chosen)
+  const visibleUnreadRows = allView.groups
+    .filter((group) => group.status !== 'snoozed')
+    .flatMap((group) => group.rows)
+    .filter((row) => isItemUnread(row, data.loadedAt, data.chats))
+  assert.equal(allView.unreadCount, visibleUnreadRows.length)
+  assert.equal(allView.unreadCount, 1)
+  assert.deepEqual(
+    allView.bots.map((bot) => [bot.name, bot.hasUnread]),
+    [
+      ['メインBot', true],
+      ['社内資料Bot', false],
+      ['日報Bot', false]
+    ]
+  )
+  assert.equal(buildView(data, { ...chosen, bot: 'メインBot' }).unreadCount, 1)
+  assert.equal(buildView(data, { ...chosen, bot: '社内資料Bot' }).unreadCount, 0)
+  assert.equal(buildView(data, { ...chosen, bot: '日報Bot' }).unreadCount, 0)
 })
 
 test('i18n exposes confirm-waiting badge, stopped note, and unread labels in ja, en and fr', async () => {

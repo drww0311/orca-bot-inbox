@@ -12,6 +12,7 @@ import {
   isChatUnread,
   isConfirmWaiting,
   isItemChatUnread,
+  isItemUnread,
   shorten,
   groupItems,
   needsYou,
@@ -410,21 +411,33 @@ test('groupItems places confirm-waiting below direct needs_you and removes it fr
   )
 })
 
-test('native unread excludes working noise and reflects bot-level and item-level unread state', () => {
+test('native unread excludes working noise, snoozed items, and chats without matching open items', () => {
   const chats = {
     'c-unread': { bot: 'メインBot', state: 'done', unread: true },
+    'c-orphan-unread': { bot: '孤立Bot', state: 'done', unread: true },
     'c-working-unread': { bot: '作業Bot', state: 'working', unread: true },
     'c-read': { bot: '待機Bot', state: 'done', unread: false }
   }
+  const rows = [
+    item({ number: 1, bot: 'メインBot', chatId: 'c-unread' }),
+    item({ number: 2, bot: '作業Bot', chatId: 'c-working-unread' }),
+    item({ number: 3, bot: '待機Bot', chatId: 'c-read' }),
+    item({ number: 4, bot: 'メインBot', chatId: null }),
+    item({ number: 5, bot: 'スヌーズBot', chatId: 'c-unread', snoozedUntil: NOW + DAY })
+  ]
   assert.equal(isChatUnread(chats['c-unread']), true)
   assert.equal(isChatUnread(chats['c-working-unread']), false)
   assert.equal(isChatUnread(chats['c-read']), false)
-  assert.equal(botHasUnread('メインBot', chats), true)
-  assert.equal(botHasUnread('作業Bot', chats), false)
-  assert.equal(botHasUnread('待機Bot', chats), false)
-  assert.equal(botHasUnread('メインBot', null), false)
-  assert.equal(isItemChatUnread(item({ number: 1, chatId: 'c-unread' }), chats), true)
-  assert.equal(isItemChatUnread(item({ number: 2, chatId: 'c-working-unread' }), chats), false)
-  assert.equal(isItemChatUnread(item({ number: 3, chatId: 'c-read' }), chats), false)
-  assert.equal(isItemChatUnread(item({ number: 4, chatId: null }), chats), false)
+  assert.equal(isItemChatUnread(rows[0]!, chats), true)
+  assert.equal(isItemChatUnread(rows[1]!, chats), false)
+  assert.equal(isItemChatUnread(rows[2]!, chats), false)
+  assert.equal(isItemChatUnread(rows[3]!, chats), false)
+  assert.equal(isItemUnread(rows[0]!, NOW, chats), true)
+  assert.equal(isItemUnread(rows[4]!, NOW, chats), false)
+  assert.equal(botHasUnread('メインBot', rows, NOW, chats), true)
+  assert.equal(botHasUnread('作業Bot', rows, NOW, chats), false)
+  assert.equal(botHasUnread('待機Bot', rows, NOW, chats), false)
+  assert.equal(botHasUnread('孤立Bot', rows, NOW, chats), false)
+  assert.equal(botHasUnread('スヌーズBot', rows, NOW, chats), false)
+  assert.equal(botHasUnread('メインBot', rows, NOW, null), false)
 })

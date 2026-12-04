@@ -58,10 +58,16 @@ type RawWorktree = {
   botHome?: unknown
   bot?: unknown
   worktreeId?: unknown
+  unread?: unknown
   agents?: unknown
 }
 
-/** Extracts per-chat state and unread flags from `orca worktree ps --limit 100 --json` (`botHome: true` only). */
+/**
+ * Extracts per-chat state and unread flags from `orca worktree ps --limit 100 --json` (`botHome: true` only).
+ * A chat counts as unread only when its workspace itself is still unread (`worktree.unread === true`)
+ * AND the agent's activity is unread, avoiding stale `activity.unread` flags left on background/Home tabs
+ * after the user has already read the bot in Orca's sidebar.
+ */
 export function parseWorktreeChats(raw: unknown): Record<string, ChatActivity> {
   const worktrees = Array.isArray((raw as { worktrees?: unknown } | null)?.worktrees)
     ? ((raw as { worktrees: RawWorktree[] }).worktrees ?? [])
@@ -70,12 +76,13 @@ export function parseWorktreeChats(raw: unknown): Record<string, ChatActivity> {
   for (const worktree of worktrees) {
     if (worktree?.botHome !== true || typeof worktree.bot !== 'string' || !worktree.bot.trim()) continue
     const bot = worktree.bot.trim()
+    const wsUnread = worktree.unread === true
     const agents = Array.isArray(worktree.agents) ? (worktree.agents as RawWorktreeAgent[]) : []
     for (const agent of agents) {
       if (typeof agent?.orcaSessionId !== 'string' || !agent.orcaSessionId.trim()) continue
       const key = normalizeChatId(agent.orcaSessionId)
       const state = typeof agent.state === 'string' && agent.state.trim() ? agent.state.trim() : null
-      const unread = agent.activity?.unread === true
+      const unread = wsUnread && agent.activity?.unread === true
       const prev = chats[key]
       if (!prev) {
         chats[key] = { bot, state, unread }

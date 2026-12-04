@@ -53,14 +53,17 @@ main { padding: 10px 8px 16px; display: flex; flex-direction: column; gap: 12px;
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 
 /* the bot strip: one tile per bot, as Orca's Bots list draws them, with what waits on you */
-.bots { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 2px 0; }
+.bots { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 2px 0; }
 .bot { position: relative; flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 9px; background: transparent; cursor: pointer; }
 .bot:hover { background: var(--hover); }
 .bot[aria-pressed="true"] { background: var(--hover); box-shadow: inset 0 0 0 1.5px var(--fg); }
 .bot.all { color: var(--muted-fg); font-size: 11px; font-weight: 600; width: auto; padding: 0 9px; }
 .bot.all[aria-pressed="true"] { color: var(--fg); }
-.bot .count { position: absolute; top: -2px; right: -3px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--needs); color: #1c1200; font-size: 9.5px; font-weight: 700; line-height: 15px; text-align: center; box-shadow: 0 0 0 2px var(--surface); }
-.bot .unread-dot { position: absolute; bottom: 1px; right: 1px; width: 7px; height: 7px; border-radius: 50%; background: var(--fresh); box-shadow: 0 0 0 2px var(--surface); pointer-events: none; }
+.bot-avatar { position: relative; display: block; width: 26px; height: 26px; }
+.bot .count { position: absolute; top: -2px; right: -2px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--needs); color: #1c1200; font-size: 9.5px; font-weight: 700; line-height: 15px; text-align: center; box-shadow: 0 0 0 2px var(--surface); }
+.bot .unread-dot { position: absolute; bottom: -1px; right: -1px; width: 7px; height: 7px; border-radius: 50%; background: var(--fresh); box-shadow: 0 0 0 1.5px var(--surface); pointer-events: none; }
+.bot:hover .count, .bot[aria-pressed="true"] .count { box-shadow: 0 0 0 2px var(--hover-solid); }
+.bot:hover .unread-dot, .bot[aria-pressed="true"] .unread-dot { box-shadow: 0 0 0 1.5px var(--hover-solid); }
 .avatar { flex: none; display: block; border-radius: 7px; object-fit: cover; background: var(--muted); }
 .avatar.fallback { display: grid; place-items: center; color: var(--muted-fg); font-size: 11px; font-weight: 600; }
 
