@@ -429,7 +429,7 @@ test('on a Japanese machine the bot gets its answer in Japanese, and the status 
   })
 })
 
-test('waitingOnYou includes confirm-waiting items and drops them while snoozed or working', async () => {
+test('waitingOnYou includes decision needs_you, decision-less needs_you, and confirm-waiting items and drops snoozed or working', async () => {
   const { waitingOnYou } = await import('./worker')
   const board = {
     loadedAt: NOW,
@@ -441,7 +441,8 @@ test('waitingOnYou includes confirm-waiting items and drops them while snoozed o
       'c-working': { bot: 'メインBot', state: 'working', unread: false }
     },
     items: [
-      item({ number: 1, bot: 'メインBot', status: 'needs_you' }),
+      item({ number: 1, bot: 'メインBot', status: 'needs_you', hasDecisions: true }),
+      item({ number: 5, bot: 'メインBot', status: 'needs_you', hasDecisions: false }),
       item({ number: 2, bot: 'メインBot', status: 'in_progress', chatId: 'c-done' }),
       item({ number: 3, bot: 'メインBot', status: 'in_progress', chatId: 'c-working' }),
       item({ number: 4, bot: 'メインBot', status: 'in_progress', chatId: 'c-done', snoozedUntil: NOW + DAY })
@@ -449,6 +450,6 @@ test('waitingOnYou includes confirm-waiting items and drops them while snoozed o
   }
   assert.deepEqual(
     waitingOnYou(board, NOW).map((row) => row.number),
-    [1, 2]
+    [1, 5, 2]
   )
 })

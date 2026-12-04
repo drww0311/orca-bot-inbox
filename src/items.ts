@@ -5,6 +5,11 @@ import { language, t, type RelativeDay } from './i18n.ts'
 /** The open statuses, in the order the panel shows their groups. */
 export const STATUSES: readonly ItemStatus[] = ['needs_you', 'in_progress', 'waiting', 'planned']
 
+/** Display group keys for non-snoozed items, with Updates as its own section between Needs you and In progress. */
+export type GroupStatus = ItemStatus | 'updates'
+
+export const GROUP_ORDER: readonly GroupStatus[] = ['needs_you', 'updates', 'in_progress', 'waiting', 'planned']
+
 const OPEN = new Set<string>(STATUSES)
 
 /** Set aside and not back yet: out of what waits on you until its day comes. */
@@ -347,6 +352,12 @@ export function needsAttention(
   return !isSnoozed(item, now) && (item.status === 'needs_you' || isConfirmWaiting(item, now, chats))
 }
 
+/** True when the bot attached one or more structured decisions (`question.decisions`). */
+function hasDecisionsOf(raw: RawItem['question']): boolean {
+  if (!Array.isArray(raw?.decisions)) return false
+  return (raw.decisions as RawDecision[]).some((decision) => text(decision?.question) !== null)
+}
+
 /** What the bot asks: its decisions' own questions, else the gist, else the first line of the text. */
 function questionOf(raw: RawItem['question']): string | null {
   if (!raw) return null
@@ -363,6 +374,7 @@ export function toBotItem(bot: string, raw: RawItem, now = Date.now()): BotItem 
   const title = text(raw.title)
   if (typeof status !== 'string' || !OPEN.has(status) || typeof raw.number !== 'number' || !title) return null
   const question = questionOf(raw.question)
+  const hasDecisions = hasDecisionsOf(raw.question)
   const waitsOn = status === 'waiting' ? text(raw.wait?.text) : null
   const createdAt = typeof raw.createdAt === 'number' ? raw.createdAt : now
   const chat = itemChatOf(raw.chat)
@@ -372,6 +384,7 @@ export function toBotItem(bot: string, raw: RawItem, now = Date.now()): BotItem 
     status: status as ItemStatus,
     title,
     question,
+    hasDecisions,
     questionId: typeof raw.question?.eventId === 'string' ? raw.question.eventId : null,
     answeredAt: null,
     quickReply: status === 'needs_you' ? quickReplyOf(raw.question) : null,
@@ -405,24 +418,48 @@ export function applyFilters(items: readonly BotItem[], filters: Filters): BotIt
   return items.filter((item) => filters.bot === null || item.bot === filters.bot)
 }
 
-export type Group = { status: ItemStatus; label: string; items: BotItem[] }
+export type Group = { status: GroupStatus; label: string; items: BotItem[] }
+
+/** True when a non-snoozed `needs_you` item has no structured decisions (report/update rather than a question). */
+export function isUpdateReport(
+  item: Pick<BotItem, 'status' | 'hasDecisions' | 'snoozedUntil'>,
+  now = Date.now()
+): boolean {
+  return !isSnoozed(item, now) && item.status === 'needs_you' && !item.hasDecisions
+}
+
+/** The display group an item currently belongs to. */
+export function groupOf(
+  item: BotItem,
+  now = Date.now(),
+  chats: Readonly<Record<string, ChatActivity>> | null | undefined = null
+): GroupStatus | 'snoozed' {
+  if (isSnoozed(item, now)) return 'snoozed'
+  if (item.status === 'needs_you') return item.hasDecisions ? 'needs_you' : 'updates'
+  if (isConfirmWaiting(item, now, chats)) return 'updates'
+  return item.status
+}
 
 /**
- * Non-empty groups in their fixed order, each sorted by `compareItems`.
- * Under Plan B, confirm-waiting `in_progress` items fold into `needs_you` below direct `needs_you`
- * items and are excluded from `in_progress`.
+ * Non-empty groups in their fixed order, each sorted by `compareItems`:
+ * - `needs_you`: only `needs_you` items with one or more structured decisions
+ * - `updates`: decision-less `needs_you` items first, followed by confirm-waiting `in_progress` items
+ * - `in_progress`: actively working `in_progress` items only
+ * - `waiting`, `planned`: unchanged
  */
 export function groupItems(
   items: readonly BotItem[],
   now = Date.now(),
   chats: Readonly<Record<string, ChatActivity>> | null = null
 ): Group[] {
-  return STATUSES.map((status) => {
+  return GROUP_ORDER.map((status) => {
     let grouped: BotItem[]
     if (status === 'needs_you') {
-      const direct = items.filter((item) => item.status === 'needs_you').sort(compareItems)
+      grouped = items.filter((item) => item.status === 'needs_you' && item.hasDecisions).sort(compareItems)
+    } else if (status === 'updates') {
+      const reports = items.filter((item) => item.status === 'needs_you' && !item.hasDecisions).sort(compareItems)
       const confirm = items.filter((item) => isConfirmWaiting(item, now, chats)).sort(compareItems)
-      grouped = [...direct, ...confirm]
+      grouped = [...reports, ...confirm]
     } else if (status === 'in_progress') {
       grouped = items
         .filter((item) => item.status === 'in_progress' && !isConfirmWaiting(item, now, chats))
@@ -432,7 +469,7 @@ export function groupItems(
     }
     return {
       status,
-      label: t().status[status],
+      label: status === 'updates' ? t().updatesGroup : t().status[status],
       items: grouped
     }
   }).filter((group) => group.items.length > 0)

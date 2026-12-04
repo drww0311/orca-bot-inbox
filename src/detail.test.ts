@@ -103,13 +103,33 @@ test("without a question, the bot's latest comment explains the item and leaves 
   assert.deepEqual(detail.history, [{ at: 1, who: 'bot', text: 'Ancien' }])
 })
 
-test('more than five questions keep five and count the rest; a question with no decision is the ask', () => {
+test('more than five questions keep five and count the rest; decision-less question text stays an update explanation', () => {
   const decisions = Array.from({ length: 7 }, (_, at) => ({ question: `Q${at + 1} ?`, replies: [] }))
   const many = toItemDetail({ item: { question: { text: 'Contexte', decisions } } })
   assert.deepEqual([many.decisions.length, many.moreDecisions], [5, 2])
-  const lone = toItemDetail({ item: { question: { text: 'Première liste, 9 lignes.' } } })
-  assert.deepEqual(lone.decisions, [{ question: 'Première liste, 9 lignes.', replies: [] }])
-  assert.equal(lone.explanation, null)
+  // without structured decisions, the text is shown as a report/explanation rather than a question card
+  const report = toItemDetail({
+    item: { question: { text: 'Première liste, 9 lignes.', decisions: [] } },
+    events: [
+      { kind: 'commented', at: 1, actor: { kind: 'bot' }, data: { text: 'Ancienne note' } },
+      { kind: 'commented', at: 2, actor: { kind: 'bot' }, data: { text: 'Première liste, 9 lignes.' } }
+    ]
+  })
+  assert.deepEqual(report.decisions, [])
+  assert.equal(report.explanation, 'Première liste, 9 lignes.')
+  assert.deepEqual(report.history, [{ at: 1, who: 'bot', text: 'Ancienne note' }])
+
+  const gistFallback = toItemDetail({ item: { question: { gist: 'Résumé de fin de tâche', decisions: [] } } })
+  assert.deepEqual(gistFallback.decisions, [])
+  assert.equal(gistFallback.explanation, 'Résumé de fin de tâche')
+
+  const commentOverGist = toItemDetail({
+    item: { question: { gist: 'Résumé court', decisions: [] } },
+    events: [{ kind: 'commented', at: 5, actor: { kind: 'bot' }, data: { text: 'Rapport complet du bot.' } }]
+  })
+  assert.deepEqual(commentOverGist.decisions, [])
+  assert.equal(commentOverGist.explanation, 'Rapport complet du bot.')
+
   assert.deepEqual(toItemDetail({}), {
     decisions: [],
     moreDecisions: 0,

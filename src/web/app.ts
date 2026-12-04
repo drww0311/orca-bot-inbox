@@ -10,6 +10,7 @@ import {
   askOf,
   buildView,
   DEFAULT_OPEN,
+  groupOf,
   isConfirmWaiting,
   isItemUnread,
   isSnoozed,
@@ -68,7 +69,7 @@ function Icon({ name, size = 14, spin = false }: { name: keyof typeof PATHS; siz
   </svg>`
 }
 
-/** Linear-style status rings: needs you is a filled amber dot, in progress half full, waiting a quarter, planned dashed. */
+/** Linear-style status rings: needs you is a filled amber dot, updates a quiet hollow ring, in progress half full, waiting a quarter, planned dashed. */
 function StatusRing({ status }: { status: GroupKey }) {
   if (status === 'snoozed')
     return html`<svg class="icon" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
@@ -77,6 +78,7 @@ function StatusRing({ status }: { status: GroupKey }) {
     </svg>`
   const color = {
     needs_you: 'var(--needs)',
+    updates: 'var(--updates)',
     in_progress: 'var(--progress)',
     waiting: 'var(--waiting)',
     planned: 'var(--waiting)'
@@ -327,7 +329,7 @@ function Snooze({
 function waitLine(item: BotItem, confirmWaiting: boolean): string {
   const line = t().panel.waitLine
   if (confirmWaiting) return line.confirmWaiting
-  if (item.status === 'needs_you') return line.needsYou
+  if (item.status === 'needs_you') return item.hasDecisions ? line.needsYou : line.update
   if (item.status === 'waiting') return item.answeredAt ? line.answered : line.waiting
   if (item.status === 'in_progress') return line.working
   return line.planned
@@ -433,7 +435,9 @@ function Detail({
   return html`<div class="detail">
     <section class="decision" aria-label=${asks ? strings.botAsks : strings.itemStands}>
       <p class="who">
-        <span class=${`dot ${confirmWaiting ? 'confirm' : item.status}`}></span
+        <span
+          class=${`dot ${confirmWaiting ? 'confirm' : item.status === 'needs_you' && !item.hasDecisions ? 'updates' : item.status}`}
+        ></span
         ><strong>${item.bot}</strong> ${waitLine(item, confirmWaiting)}
       </p>
       ${
@@ -952,7 +956,7 @@ export function App() {
     if (expanded === null || !board) return
     const item = board.items.find((candidate) => candidate.number === expanded)
     if (!item || isSnoozed(item, board.loadedAt)) return
-    const key: GroupKey = isConfirmWaiting(item, board.loadedAt, board.chats) ? 'needs_you' : item.status
+    const key: GroupKey = groupOf(item, board.loadedAt, board.chats)
     setOpen((list) => (list.includes(key) ? list : [...list, key]))
   }, [board])
 
@@ -977,11 +981,7 @@ export function App() {
     setFoldsOpen({ number: item.number, open: focus.open ?? [], seq: Date.now() })
     setFocus(null)
     setBot(null)
-    const key: GroupKey = isSnoozed(item, Date.now())
-      ? 'snoozed'
-      : isConfirmWaiting(item, board.loadedAt, board.chats)
-        ? 'needs_you'
-        : item.status
+    const key: GroupKey = isSnoozed(item, Date.now()) ? 'snoozed' : groupOf(item, board.loadedAt, board.chats)
     setOpen((list) => (list.includes(key) ? list : [...list, key]))
     setUncapped((list) => (list.includes(key) ? list : [...list, key]))
     // unfold: false only selects the card, as J and K do, so its triage bar shows

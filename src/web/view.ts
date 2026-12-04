@@ -5,26 +5,29 @@ import {
   botHasUnread,
   choices,
   groupItems,
+  groupOf,
   isConfirmWaiting,
   isItemChatUnread,
   isItemUnread,
   isSnoozed,
+  isUpdateReport,
   needsAttention,
   needsYou,
-  whenLabel
+  whenLabel,
+  type GroupStatus
 } from '../items'
 import { language, t } from '../i18n'
 
-export { botHasUnread, isConfirmWaiting, isItemChatUnread, isItemUnread, isSnoozed }
-import type { Board, BotItem, ItemStatus, LinkedPr } from '../protocol'
+export { botHasUnread, groupOf, isConfirmWaiting, isItemChatUnread, isItemUnread, isSnoozed, isUpdateReport }
+import type { Board, BotItem, LinkedPr } from '../protocol'
 
 /** Rows shown before "Show N more": more for what waits on you, so the folded headers stay near. */
 export const ROW_CAP = 6
 export const NEEDS_YOU_CAP = 10
-export const DEFAULT_OPEN: GroupKey[] = ['needs_you', 'in_progress']
+export const DEFAULT_OPEN: GroupKey[] = ['needs_you', 'updates', 'in_progress']
 
-/** A status group, or the items set aside until a later day, whatever their status. */
-export type GroupKey = ItemStatus | 'snoozed'
+/** A display group, or the items set aside until a later day, whatever their status. */
+export type GroupKey = GroupStatus | 'snoozed'
 
 export type Choices = {
   bot: string | null

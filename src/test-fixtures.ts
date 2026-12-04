@@ -19,12 +19,14 @@ export const NOW = Date.parse('2026-11-25T12:00:00Z')
 export const DAY = 86_400_000
 
 export function item(fields: Partial<BotItem> & Pick<BotItem, 'number'>): BotItem {
+  const status = fields.status ?? 'needs_you'
   const chatId = fields.chatId ?? fields.chat?.id ?? null
   return {
     bot: 'Cofounder',
-    status: 'needs_you',
+    status,
     title: `Carte ${fields.number}`,
     question: null,
+    hasDecisions: status === 'needs_you',
     waitsOn: null,
     createdAt: NOW - DAY,
     deadline: null,

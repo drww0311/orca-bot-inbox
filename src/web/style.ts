@@ -15,6 +15,7 @@ export const STYLES = `
   --font-sans: var(--orca-font-sans, "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
   --font-mono: var(--orca-font-mono, "SF Mono", SFMono-Regular, ui-monospace, "Cascadia Code", Menlo, Consolas, "Liberation Mono", monospace);
   --needs: #f59e0b;
+  --updates: #94a3b8;
   --confirm-fg: #f3b35c;
   --confirm-bg: color-mix(in srgb, var(--needs) 14%, transparent);
   --confirm-border: color-mix(in srgb, var(--needs) 34%, transparent);
@@ -25,7 +26,7 @@ export const STYLES = `
   --hover-solid: color-mix(in srgb, var(--orca-accent, #404040) 55%, var(--surface));
   color-scheme: dark;
 }
-:root.light { --needs: #d97706; --confirm-fg: #b45309; --confirm-bg: color-mix(in srgb, var(--needs) 11%, transparent); --confirm-border: color-mix(in srgb, var(--needs) 32%, transparent); --progress: #ca8a04; --waiting: #6b7280; --success: #16a34a; --fresh: #2563eb; color-scheme: light; }
+:root.light { --needs: #d97706; --updates: #64748b; --confirm-fg: #b45309; --confirm-bg: color-mix(in srgb, var(--needs) 11%, transparent); --confirm-border: color-mix(in srgb, var(--needs) 32%, transparent); --progress: #ca8a04; --waiting: #6b7280; --success: #16a34a; --fresh: #2563eb; color-scheme: light; }
 * { box-sizing: border-box; }
 ::-webkit-scrollbar { width: 10px; }
 ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted-fg) 30%, transparent); border: 3px solid transparent; border-radius: 999px; background-clip: padding-box; }
@@ -118,6 +119,7 @@ li.expanded .item .title { font-size: 13px; font-weight: 600; }
 .who strong { color: var(--fg); font-weight: 600; }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--waiting); flex: none; }
 .dot.needs_you { background: var(--needs); }
+.dot.updates { background: var(--updates); }
 .dot.confirm { background: var(--confirm-fg); }
 .dot.in_progress { background: var(--progress); }
 .confirm-note { margin: 0; padding: 6px 9px; border: 1px solid var(--confirm-border); border-radius: 6px; background: var(--confirm-bg); color: var(--confirm-fg); font-size: 11.5px; font-weight: 500; }

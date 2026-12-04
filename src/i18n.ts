@@ -67,6 +67,7 @@ const en = {
     done: 'Done',
     canceled: 'Canceled'
   } as Record<ItemStatus | 'done' | 'canceled', string>,
+  updatesGroup: 'Updates',
   snoozedGroup: 'Snoozed',
 
   age: (count: number, unit: 'minute' | 'hour' | 'day') => `${count}${{ minute: 'm', hour: 'h', day: 'd' }[unit]}`,
@@ -160,6 +161,7 @@ const en = {
     snoozeMenu: 'Snooze the item until',
     waitLine: {
       needsYou: 'needs your answer',
+      update: 'shared an update',
       confirmWaiting: 'awaits your review',
       answered: 'has your answer, not read yet',
       waiting: 'is waiting',
@@ -255,6 +257,7 @@ const fr: Strings = {
     done: 'Terminée',
     canceled: 'Annulée'
   },
+  updatesGroup: 'Mises à jour',
   snoozedGroup: 'Reportées',
 
   age: (count, unit) => `${count} ${{ minute: 'min', hour: 'h', day: 'j' }[unit]}`,
@@ -344,6 +347,7 @@ const fr: Strings = {
     snoozeMenu: "Reporter la carte jusqu'à",
     waitLine: {
       needsYou: 'attend ta réponse',
+      update: 'a partagé une mise à jour',
       confirmWaiting: 'attend ta vérification',
       answered: 'a ta réponse, pas encore lue',
       waiting: 'attend',
@@ -430,6 +434,7 @@ const ja: Strings = {
     done: '完了',
     canceled: 'キャンセル'
   },
+  updatesGroup: '確認・報告',
   snoozedGroup: 'スヌーズ中',
 
   age: (count, unit) => `${count}${{ minute: '分', hour: '時間', day: '日' }[unit]}`,
@@ -519,6 +524,7 @@ const ja: Strings = {
     snoozeMenu: 'スヌーズ期限を選択',
     waitLine: {
       needsYou: 'が回答を待っています',
+      update: 'から確認・報告があります',
       confirmWaiting: 'は確認待ちです',
       answered: 'は回答を受け取りましたが未読です',
       waiting: 'は待機中です',

@@ -9,6 +9,8 @@ export type BotItem = {
   title: string
   /** The question the bot asked, when it asked one. */
   question: string | null
+  /** True when the bot attached one or more structured decisions (`--ask` / `question.decisions`). */
+  hasDecisions: boolean
   /** What the item waits on, when it waits. */
   waitsOn: string | null
   /** The event of the question the bot asks now: an answer is tied to it, a new question is not. */

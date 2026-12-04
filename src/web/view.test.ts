@@ -220,7 +220,7 @@ test('the Japanese header, groups, PR labels and snooze choices read in Japanese
   })
 })
 
-test('Plan B folds confirm-waiting into needs_you below direct needs_you, snoozes cleanly, and marks unread bots', async () => {
+test('Updates group is separate between needs_you and in_progress, open by default, collapsible, capped, and hides when empty', async () => {
   const chats = {
     'c-done-unread': { bot: 'メインBot', state: 'done', unread: true },
     'c-working-unread': { bot: '作業Bot', state: 'working', unread: true },
@@ -228,7 +228,8 @@ test('Plan B folds confirm-waiting into needs_you below direct needs_you, snooze
   }
   const data = board(
     [
-      item({ number: 1, bot: 'メインBot', status: 'needs_you', createdAt: NOW - DAY }),
+      item({ number: 1, bot: 'メインBot', status: 'needs_you', hasDecisions: true, createdAt: NOW - DAY }),
+      item({ number: 5, bot: 'メインBot', status: 'needs_you', hasDecisions: false, createdAt: NOW - 2 * DAY }),
       item({ number: 2, bot: 'メインBot', status: 'in_progress', chatId: 'c-done-unread', createdAt: NOW - 5 * DAY }),
       item({ number: 3, bot: '作業Bot', status: 'in_progress', chatId: 'c-working-unread', createdAt: NOW - 2 * DAY }),
       item({
@@ -243,27 +244,45 @@ test('Plan B folds confirm-waiting into needs_you below direct needs_you, snooze
     {},
     chats
   )
+  assert.equal(DEFAULT_OPEN.includes('updates'), true)
   await inLanguage('ja', () => {
     const view = buildView(data, chosen)
-    assert.equal(view.headline, '要対応 2件')
+    assert.equal(view.headline, '要対応 3件')
     assert.equal(view.unreadCount, 1)
     assert.deepEqual(
-      view.groups.map((group) => [group.status, group.rows.map((row) => row.number)]),
+      view.groups.map((group) => [group.status, group.label, group.open, group.rows.map((row) => row.number)]),
       [
-        ['needs_you', [1, 2]],
-        ['in_progress', [3]],
-        ['snoozed', [4]]
+        ['needs_you', '要対応', true, [1]],
+        ['updates', '確認・報告', true, [5, 2]],
+        ['in_progress', '進行中', true, [3]],
+        ['snoozed', 'スヌーズ中', false, [4]]
       ]
     )
     assert.deepEqual(
       view.bots.map((bot) => [bot.name, bot.needsYou, bot.hasUnread]),
       [
-        ['メインBot', 2, true],
+        ['メインBot', 3, true],
         ['作業Bot', 0, false],
         ['日報Bot', 0, false]
       ]
     )
+    const collapsed = buildView(data, { ...chosen, open: ['needs_you', 'in_progress'] })
+    assert.equal(collapsed.groups.find((group) => group.status === 'updates')?.open, false)
   })
+  await inLanguage('en', () => {
+    assert.equal(buildView(data, chosen).groups.find((group) => group.status === 'updates')?.label, 'Updates')
+  })
+  assert.equal(buildView(data, chosen).groups.find((group) => group.status === 'updates')?.label, 'Mises à jour')
+
+  // updates group caps at ROW_CAP and expands with uncapped: ['updates']
+  const manyUpdates = board(
+    Array.from({ length: ROW_CAP + 2 }, (_, at) => item({ number: at + 1, status: 'needs_you', hasDecisions: false }))
+  )
+  const [capped] = buildView(manyUpdates, chosen).groups
+  assert.equal(capped.status, 'updates')
+  assert.deepEqual([capped.rows.length, capped.hidden, capped.canCollapse], [ROW_CAP, 2, false])
+  const [uncapped] = buildView(manyUpdates, { ...chosen, uncapped: ['updates'] }).groups
+  assert.deepEqual([uncapped.rows.length, uncapped.hidden, uncapped.canCollapse], [ROW_CAP + 2, 0, true])
 })
 
 test('header unreadCount, bot strip hasUnread, and row unread stay strictly aligned across filters and snoozes', () => {
@@ -304,21 +323,27 @@ test('header unreadCount, bot strip hasUnread, and row unread stay strictly alig
   assert.equal(buildView(data, { ...chosen, bot: '日報Bot' }).unreadCount, 0)
 })
 
-test('i18n exposes confirm-waiting badge, stopped note, and unread labels in ja, en and fr', async () => {
+test('i18n exposes Updates group, confirm-waiting badge, stopped note, and unread labels in ja, en and fr', async () => {
   const { t } = await import('../i18n')
   await inLanguage('ja', () => {
+    assert.equal(t().updatesGroup, '確認・報告')
+    assert.equal(t().panel.waitLine.update, 'から確認・報告があります')
     assert.equal(t().panel.confirmWaiting, '確認待ち')
     assert.equal(t().panel.confirmWaitingNote, 'Bot・ワーカーともに停止中')
     assert.equal(t().panel.waitLine.confirmWaiting, 'は確認待ちです')
     assert.match(t().panel.botTitle('メインBot', 1, 2, true), /未読あり/)
   })
   await inLanguage('en', () => {
+    assert.equal(t().updatesGroup, 'Updates')
+    assert.equal(t().panel.waitLine.update, 'shared an update')
     assert.equal(t().panel.confirmWaiting, 'Needs review')
     assert.equal(t().panel.confirmWaitingNote, 'Both bot and workers are stopped')
     assert.equal(t().panel.waitLine.confirmWaiting, 'awaits your review')
     assert.match(t().panel.botTitle('Main', 1, 2, true), /unread/)
   })
   await inLanguage('fr', () => {
+    assert.equal(t().updatesGroup, 'Mises à jour')
+    assert.equal(t().panel.waitLine.update, 'a partagé une mise à jour')
     assert.equal(t().panel.confirmWaiting, 'À vérifier')
     assert.equal(t().panel.confirmWaitingNote, 'Bot et workers à l’arrêt')
     assert.equal(t().panel.waitLine.confirmWaiting, 'attend ta vérification')

@@ -9,10 +9,12 @@ import {
   dateMention,
   deadlineOf,
   hasWorkingDispatch,
+  groupOf,
   isChatUnread,
   isConfirmWaiting,
   isItemChatUnread,
   isItemUnread,
+  isUpdateReport,
   shorten,
   groupItems,
   needsYou,
@@ -20,16 +22,17 @@ import {
 } from './items'
 import { DAY, NOW, inLanguage, item } from './test-fixtures'
 
-test('groups come in a fixed order: needs you, in progress, waiting, planned', () => {
+test('groups come in a fixed order: needs you, updates, in progress, waiting, planned', () => {
   const groups = groupItems([
     item({ number: 1, status: 'planned' }),
     item({ number: 2, status: 'waiting' }),
     item({ number: 3, status: 'in_progress' }),
-    item({ number: 4, status: 'needs_you' })
+    item({ number: 4, status: 'needs_you', hasDecisions: false }),
+    item({ number: 5, status: 'needs_you', hasDecisions: true })
   ])
   assert.deepEqual(
     groups.map((group) => group.label),
-    ['Besoin de toi', 'En cours', 'En attente', 'Prévu']
+    ['Besoin de toi', 'Mises à jour', 'En cours', 'En attente', 'Prévu']
   )
 })
 
@@ -125,6 +128,7 @@ test('a CLI row keeps what the item shows and drops closed items', () => {
     status: 'needs_you',
     title: 'Kinkslap : envoyer les e-mails',
     question: "Comment je déclare l'adresse chez Apple ?",
+    hasDecisions: true,
     waitsOn: null,
     createdAt: NOW - 3 * DAY,
     chatId: 'chat-9',
@@ -151,7 +155,16 @@ test('a CLI row keeps what the item shows and drops closed items', () => {
   )
   assert.equal(waiting?.waitsOn, 'rappel du 02/12')
   assert.equal(waiting?.deadline?.label, 'Le 02/12')
-  assert.equal(toBotItem('Bot Father', { ...raw, question: { gist: 'Une seule ligne' } })?.question, 'Une seule ligne')
+  assert.equal(waiting?.hasDecisions, false)
+  const gistOnly = toBotItem('Bot Father', { ...raw, question: { gist: 'Une seule ligne' } })
+  assert.equal(gistOnly?.question, 'Une seule ligne')
+  assert.equal(gistOnly?.hasDecisions, false)
+  assert.equal(toBotItem('Bot Father', { ...raw, question: { text: 'Rapport', decisions: [] } })?.hasDecisions, false)
+  assert.equal(
+    toBotItem('Bot Father', { ...raw, question: { text: 'Rapport', decisions: [{ question: '   ' }] } })?.hasDecisions,
+    false
+  )
+  assert.equal(toBotItem('Bot Father', { ...raw, question: null })?.hasDecisions, false)
 })
 
 test('filters by bot, and counts what needs you', () => {
@@ -385,29 +398,44 @@ test('confirm-waiting is detected immediately when an in_progress item has no wo
   assert.equal(isConfirmWaiting(item({ number: 10, status: 'in_progress', chatId: 'chat-done' }), NOW, null), false)
 })
 
-test('groupItems places confirm-waiting below direct needs_you and removes it from in_progress', () => {
+test('groupItems separates decision needs_you from updates (decision-less needs_you then confirm-waiting) and working in_progress', () => {
   const chats = {
     'c-done': { bot: 'メインBot', state: 'done', unread: false },
     'c-work': { bot: 'メインBot', state: 'working', unread: false }
   }
+  const reportNewer = item({ number: 6, status: 'needs_you', hasDecisions: false, createdAt: NOW - DAY })
+  const reportOlder = item({ number: 7, status: 'needs_you', hasDecisions: false, createdAt: NOW - 4 * DAY })
+  const confirmOlder = item({ number: 1, status: 'in_progress', chatId: 'c-done', createdAt: NOW - 10 * DAY })
+  const confirmNewer = item({ number: 3, status: 'in_progress', chatId: 'c-done', createdAt: NOW - 3 * DAY })
+  const working = item({ number: 4, status: 'in_progress', chatId: 'c-work', createdAt: NOW - 2 * DAY })
+  const decisionNewer = item({ number: 2, status: 'needs_you', hasDecisions: true, createdAt: NOW - DAY })
+  const decisionOlder = item({ number: 5, status: 'needs_you', hasDecisions: true, createdAt: NOW - 5 * DAY })
+
   const groups = groupItems(
-    [
-      // older confirm-waiting item must still appear below newer direct needs_you item
-      item({ number: 1, status: 'in_progress', chatId: 'c-done', createdAt: NOW - 10 * DAY }),
-      item({ number: 2, status: 'needs_you', createdAt: NOW - DAY }),
-      item({ number: 3, status: 'in_progress', chatId: 'c-done', createdAt: NOW - 3 * DAY }),
-      item({ number: 4, status: 'in_progress', chatId: 'c-work', createdAt: NOW - 2 * DAY }),
-      item({ number: 5, status: 'needs_you', createdAt: NOW - 5 * DAY })
-    ],
+    [confirmOlder, decisionNewer, confirmNewer, working, decisionOlder, reportNewer, reportOlder],
     NOW,
     chats
   )
   assert.deepEqual(
     groups.map((group) => [group.status, group.items.map((row) => row.number)]),
     [
-      ['needs_you', [5, 2, 1, 3]],
+      ['needs_you', [5, 2]],
+      ['updates', [7, 6, 1, 3]],
       ['in_progress', [4]]
     ]
+  )
+  assert.equal(isUpdateReport(reportNewer, NOW), true)
+  assert.equal(isUpdateReport(decisionNewer, NOW), false)
+  assert.equal(isUpdateReport(confirmOlder, NOW), false)
+  assert.equal(groupOf(decisionNewer, NOW, chats), 'needs_you')
+  assert.equal(groupOf(reportNewer, NOW, chats), 'updates')
+  assert.equal(groupOf(confirmOlder, NOW, chats), 'updates')
+  assert.equal(groupOf(working, NOW, chats), 'in_progress')
+  assert.equal(groupOf({ ...reportNewer, snoozedUntil: NOW + DAY }, NOW, chats), 'snoozed')
+  // updates group is omitted when there are neither decision-less needs_you nor confirm-waiting items
+  assert.deepEqual(
+    groupItems([decisionNewer, working], NOW, chats).map((group) => group.status),
+    ['needs_you', 'in_progress']
   )
 })
 

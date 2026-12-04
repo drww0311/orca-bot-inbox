@@ -96,15 +96,13 @@ export function toItemDetail(raw: RawShow): ItemDetail {
         decisions.flatMap((decision) => decision.replies.map((reply) => reply.label))
       )
     : null
-  // a question with no decision block is itself the ask
-  const loneQuestion = askedText && !decisions.length ? (fromQuestion ?? askedText) : null
 
   const events = (raw.events ?? []).filter((event) => typeof event.at === 'number')
   const comments = events
     .filter((event) => event.kind === 'commented' && event.actor?.kind !== 'owner' && str(event.data?.text))
     .sort((a, b) => (b.at as number) - (a.at as number))
   const latestComment = comments[0] ? str(comments[0].data?.text)! : null
-  const explanation = loneQuestion ? null : (fromQuestion ?? latestComment)
+  const explanation = fromQuestion ?? latestComment ?? str(asked?.gist)
 
   const history = events
     .filter((event) => {
@@ -135,7 +133,7 @@ export function toItemDetail(raw: RawShow): ItemDetail {
     .sort((a, b) => b.at - a.at)
 
   return {
-    decisions: loneQuestion ? [{ question: loneQuestion, replies: [] }] : decisions.slice(0, MAX_DECISIONS),
+    decisions: decisions.slice(0, MAX_DECISIONS),
     moreDecisions: Math.max(0, decisions.length - MAX_DECISIONS),
     explanation,
     description: str(item.description),

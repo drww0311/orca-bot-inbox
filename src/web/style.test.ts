@@ -41,3 +41,9 @@ test('defines subdued amber confirm-waiting badge for dark and light themes and 
   // row unread dot uses the same single blue token (--fresh)
   assert.match(STYLES, /\.fresh\s*\{[^}]*background:\s*var\(--fresh\);/)
 })
+
+test('defines subdued Updates tone distinct from needs_you for both dark and light themes', () => {
+  assert.match(STYLES, /--updates:\s*#[0-9a-fA-F]{3,8};/)
+  assert.match(STYLES, /:root\.light\s*\{[^}]*--updates:\s*#[0-9a-fA-F]{3,8};/)
+  assert.match(STYLES, /\.dot\.updates\s*\{\s*background:\s*var\(--updates\);\s*\}/)
+})
