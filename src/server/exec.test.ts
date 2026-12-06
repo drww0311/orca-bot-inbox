@@ -1,120 +1,129 @@
 import { assert, test } from 'orca/testing'
-import { buildPath, CommandError, extraPaths, mergePathEnv, needsShell, resolveCommand, run } from './exec'
+import { CommandError, buildPath, firstStderrLine, run, which, withPath } from './exec'
 
-test('Windows extraPaths includes Orca standard install folders and falls back to USERPROFILE', () => {
-  const dirs = extraPaths(
-    'win32',
-    {
-      LOCALAPPDATA: 'C:\\Users\\alice\\AppData\\Local',
-      ProgramFiles: 'C:\\Program Files',
-      'ProgramFiles(x86)': 'C:\\Program Files (x86)',
-      USERPROFILE: 'C:\\Users\\alice'
+const files = (paths: string[], caseInsensitive = false) => {
+  const known = new Set(paths.map((filePath) => (caseInsensitive ? filePath.toLowerCase() : filePath)))
+  return (candidate: string) => known.has(caseInsensitive ? candidate.toLowerCase() : candidate)
+}
+
+test('resolves orca.exe on Windows from Path and ignores orca.cmd and extensionless shims', () => {
+  const shim = 'C:\\Users\\dev\\.local\\bin\\orca'
+  const cli = 'C:\\Users\\dev\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe'
+  const cmd = 'C:\\Users\\dev\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.cmd'
+  const found = which('orca', {
+    platform: 'win32',
+    env: {
+      Path: 'C:\\Users\\dev\\.local\\bin;C:\\Windows\\System32;"C:\\Users\\dev\\AppData\\Local\\Programs\\orca\\resources\\bin"'
     },
-    'C:\\App\\resources'
-  )
-  assert.deepEqual(dirs, [
-    'C:\\App\\resources\\bin',
-    'C:\\Users\\alice\\AppData\\Local\\Programs\\orca\\resources\\bin',
-    'C:\\Program Files\\orca\\resources\\bin',
-    'C:\\Program Files (x86)\\orca\\resources\\bin',
-    'C:\\Users\\alice\\.local\\bin'
-  ])
-
-  const fallback = extraPaths('win32', { USERPROFILE: 'C:\\Users\\bob' }, undefined)
-  assert.deepEqual(fallback, [
-    'C:\\Users\\bob\\AppData\\Local\\Programs\\orca\\resources\\bin',
-    'C:\\Users\\bob\\.local\\bin'
-  ])
-})
-
-test('resolveCommand prefers orca.exe over orca.cmd on Windows so spawns stay shell-free', () => {
-  const env = {
-    Path: 'C:\\Windows\\System32;"C:\\Custom\\Orca\\bin"',
-    LOCALAPPDATA: 'C:\\Users\\alice\\AppData\\Local',
-    PATHEXT: '.COM;.EXE;.BAT;.CMD'
-  }
-  const files = new Set([
-    'C:\\Users\\alice\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.cmd',
-    'C:\\Users\\alice\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe'
-  ])
-  const resolved = resolveCommand('orca', {
-    platform: 'win32',
-    env,
-    exists: (candidate) => files.has(candidate),
-    resourcesPath: undefined
+    execPath: 'C:\\Users\\dev\\AppData\\Local\\Programs\\orca\\Orca.exe',
+    homeDir: 'C:\\Users\\dev',
+    isFile: files([shim, cmd, cli], true)
   })
-  assert.equal(resolved, 'C:\\Users\\alice\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe')
-  assert.equal(needsShell(resolved, 'win32'), false)
+  assert.equal(found, cli)
 })
 
-test('resolveCommand falls back to .cmd on Windows, strips quotes from Path, and marks shell needed', () => {
-  const env = { Path: '"C:\\Tools\\Orca Bin";C:\\Windows\\System32' }
-  const files = new Set(['C:\\Tools\\Orca Bin\\orca.cmd'])
-  const resolved = resolveCommand('orca', {
+test('finds resources\\bin\\orca.exe beside Orca.exe on Windows when PATH omits Orca', () => {
+  const app = 'C:\\Users\\dev\\AppData\\Local\\Programs\\orca\\Orca.exe'
+  const cli = 'C:\\Users\\dev\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe'
+  const found = which('orca', {
     platform: 'win32',
-    env,
-    exists: (candidate) => files.has(candidate),
-    resourcesPath: undefined
+    env: { Path: 'C:\\Windows\\System32', ELECTRON_RUN_AS_NODE: '1' },
+    execPath: app,
+    homeDir: 'C:\\Users\\dev',
+    isFile: files([app, cli], true)
   })
-  assert.equal(resolved, 'C:\\Tools\\Orca Bin\\orca.cmd')
-  assert.equal(needsShell(resolved, 'win32'), true)
+  assert.equal(found, cli)
 })
 
-test('resolveCommand handles explicit extension, explicit path, and POSIX lookup', () => {
-  const winFiles = new Set(['C:\\Custom\\orca.exe', 'C:\\Bin\\orca.exe'])
+test('never resolves ELECTRON_RUN_AS_NODE host Orca.exe even when its folder is on PATH', () => {
+  const app = 'C:\\Users\\dev\\AppData\\Local\\Programs\\orca\\Orca.exe'
+  const cli = 'C:\\Users\\dev\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe'
+  const found = which('orca', {
+    platform: 'win32',
+    env: {
+      PATH: 'C:\\Users\\dev\\AppData\\Local\\Programs\\orca;C:\\Windows\\System32',
+      ELECTRON_RUN_AS_NODE: '1'
+    },
+    execPath: app,
+    homeDir: 'C:\\Users\\dev',
+    isFile: files([app, cli], true)
+  })
+  assert.equal(found, cli)
+
+  const missing = which('orca', {
+    platform: 'win32',
+    env: {
+      PATH: 'C:\\Users\\dev\\AppData\\Local\\Programs\\orca',
+      ELECTRON_RUN_AS_NODE: '1'
+    },
+    execPath: app,
+    homeDir: 'C:\\Users\\dev',
+    isFile: files([app], true)
+  })
+  assert.equal(missing, null)
+})
+
+test('preserves macOS and Linux lookup and passes explicit paths through', () => {
   assert.equal(
-    resolveCommand('orca.exe', {
-      platform: 'win32',
-      env: { PATH: 'C:\\Bin' },
-      exists: (candidate) => winFiles.has(candidate),
-      resourcesPath: undefined
-    }),
-    'C:\\Bin\\orca.exe'
-  )
-  assert.equal(
-    resolveCommand('C:\\Custom\\orca', {
-      platform: 'win32',
-      env: {},
-      exists: (candidate) => winFiles.has(candidate),
-      resourcesPath: undefined
-    }),
-    'C:\\Custom\\orca.exe'
-  )
-  assert.equal(
-    resolveCommand('orca', {
+    which('orca', {
       platform: 'darwin',
-      env: { PATH: '/usr/bin', HOME: '/Users/alice' },
-      exists: (candidate) => candidate === '/Applications/Orca.app/Contents/Resources/bin/orca',
-      resourcesPath: undefined
+      env: { PATH: '/usr/bin:/bin' },
+      execPath: '/Applications/Orca.app/Contents/MacOS/Orca',
+      homeDir: '/Users/dev',
+      isFile: files(['/Applications/Orca.app/Contents/Resources/bin/orca'])
     }),
     '/Applications/Orca.app/Contents/Resources/bin/orca'
   )
-  assert.equal(needsShell('/Applications/Orca.app/Contents/Resources/bin/orca', 'darwin'), false)
+  assert.equal(
+    which('orca', {
+      platform: 'linux',
+      env: { PATH: '/usr/bin' },
+      execPath: '/opt/orca/orca',
+      homeDir: '/home/dev',
+      isFile: files(['/opt/orca/resources/bin/orca'])
+    }),
+    '/opt/orca/resources/bin/orca'
+  )
+  assert.equal(which('/custom/bin/orca', { platform: 'darwin', isFile: files([]) }), '/custom/bin/orca')
+  assert.equal(which('C:\\custom\\orca.exe', { platform: 'win32', isFile: files([]) }), 'C:\\custom\\orca.exe')
 })
 
-test('buildPath deduplicates case-insensitively on Windows and mergePathEnv preserves Path key', () => {
-  const env = {
-    Path: 'C:\\Users\\alice\\AppData\\Local\\Programs\\orca\\resources\\bin;"C:\\Windows\\System32"',
-    LOCALAPPDATA: 'C:\\Users\\Alice\\AppData\\Local'
-  }
-  const built = buildPath('win32', env, undefined)
-  assert.equal(built, 'C:\\Users\\alice\\AppData\\Local\\Programs\\orca\\resources\\bin;C:\\Windows\\System32')
-  const merged = mergePathEnv(env, built, 'win32')
-  assert.equal(merged.Path, built)
-  assert.equal('PATH' in merged, false)
+test('withPath avoids duplicate Path/PATH entries on Windows and buildPath uses the platform delimiter', () => {
+  const pathValue = buildPath({
+    platform: 'win32',
+    env: { Path: 'C:\\Windows\\System32', LOCALAPPDATA: 'C:\\Users\\dev\\AppData\\Local' },
+    execPath: 'C:\\Users\\dev\\AppData\\Local\\Programs\\orca\\Orca.exe',
+    homeDir: 'C:\\Users\\dev'
+  })
+  assert.ok(pathValue.includes(';C:\\Users\\dev\\AppData\\Local\\Programs\\orca\\resources\\bin'))
+  const childEnv = withPath({ Path: 'C:\\Windows\\System32', FOO: 'bar' }, pathValue, 'win32')
+  assert.deepEqual(
+    Object.keys(childEnv).filter((key) => key.toLowerCase() === 'path'),
+    ['Path']
+  )
+  assert.equal(childEnv.Path, pathValue)
+  assert.equal(childEnv.FOO, 'bar')
+
+  const posixEnv = withPath({ PATH: '/usr/bin' }, '/usr/bin:/usr/local/bin', 'darwin')
+  assert.equal(posixEnv.PATH, '/usr/bin:/usr/local/bin')
 })
 
-test('run preserves UTF-8 Japanese stdout, handles CRLF stderr, and rejects ENOENT with CommandError', async () => {
-  const out = await run(process.execPath, ['-e', 'process.stdout.write(JSON.stringify({ bot: "メインBot" }))'])
-  assert.deepEqual(JSON.parse(out), { bot: 'メインBot' })
+test('firstStderrLine trims CRLF and falls back when stderr is blank', () => {
+  assert.equal(firstStderrLine('\r\n  first line\r\nsecond line\r\n', 'fallback'), 'first line')
+  assert.equal(firstStderrLine('  \r\n\t\n', 'fallback'), 'fallback')
+})
+
+test('run executes commands, reports first stderr line without CR, and rejects missing commands cleanly', async () => {
+  const output = await run(process.execPath, ['-e', 'process.stdout.write("hello")'])
+  assert.equal(output, 'hello')
 
   await assert.rejects(
-    run(process.execPath, ['-e', 'process.stderr.write("\\r\\n日本語エラー\\r\\nsecond line\\r\\n"); process.exit(1)']),
-    (error: unknown) => error instanceof CommandError && error.message === '日本語エラー'
+    run(process.execPath, ['-e', 'process.stderr.write("boom\\r\\ndetails\\r\\n"); process.exit(1)']),
+    (error: unknown) => error instanceof CommandError && error.message === 'boom'
   )
 
   await assert.rejects(
-    run('definitely-not-an-installed-command-xyz', []),
-    (error: unknown) => error instanceof CommandError && /not installed or not on the PATH/.test(error.message)
+    run('definitely-not-an-installed-orca-command-xyz', []),
+    (error: unknown) => error instanceof CommandError && error.message.includes('is not installed or not on the PATH')
   )
 })

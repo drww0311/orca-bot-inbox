@@ -54,7 +54,12 @@ main { padding: 10px 8px 16px; display: flex; flex-direction: column; gap: 12px;
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 
 /* the bot strip: one tile per bot, as Orca's Bots list draws them, with what waits on you */
-.bots { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 2px 0; }
+/* one line that scrolls sideways: a wrap would leave a bot alone on a row of its own */
+.bots { display: flex; gap: 4px; padding: 3px 4px 2px 2px; overflow-x: auto; scrollbar-width: none; }
+.bots::-webkit-scrollbar { display: none; }
+.bots.fade-end { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+.bots.fade-start { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
+.bots.fade-start.fade-end { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
 .bot { position: relative; flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 9px; background: transparent; cursor: pointer; }
 .bot:hover { background: var(--hover); }
 .bot[aria-pressed="true"] { background: var(--hover); box-shadow: inset 0 0 0 1.5px var(--fg); }
@@ -67,6 +72,11 @@ main { padding: 10px 8px 16px; display: flex; flex-direction: column; gap: 12px;
 .bot:hover .unread-dot, .bot[aria-pressed="true"] .unread-dot { box-shadow: 0 0 0 1.5px var(--hover-solid); }
 .avatar { flex: none; display: block; border-radius: 7px; object-fit: cover; background: var(--muted); }
 .avatar.fallback { display: grid; place-items: center; color: var(--muted-fg); font-size: 11px; font-weight: 600; }
+/* a group's tile: its members' circles overlapping, as Orca's Bots sidebar draws a group */
+.faces { position: relative; display: block; flex: none; }
+.face { position: absolute; display: block; border-radius: 999px; object-fit: cover; background: var(--muted); -webkit-mask-composite: source-in; mask-composite: intersect; }
+.face.more { display: grid; place-items: center; color: var(--muted-fg); font-weight: 600; line-height: 1; }
+.strip-divider { flex: none; align-self: center; width: 1px; height: 18px; margin: 0 2px; background: var(--border); }
 
 .hint { margin-left: auto; font-size: 10.5px; color: var(--muted-fg); text-align: right; }
 

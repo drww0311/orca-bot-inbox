@@ -146,12 +146,18 @@ const en = {
 
   panel: {
     title: 'Bot Inbox',
-    filterByBot: 'Filter by bot',
+    filterByBot: 'Filter by bot or group',
     all: 'All',
     botTitle: (bot: string, needsYou: number, open: number, hasUnread = false) =>
       `${bot}: ${needsYou ? `${needsYou} ${plural(needsYou, 'needs', 'need')} you, ` : ''}${open} open${hasUnread ? ', unread' : ''}`,
     botLabel: (bot: string, needsYou: number, hasUnread = false) =>
       `${bot}${needsYou ? `, ${needsYou} ${plural(needsYou, 'needs', 'need')} you` : ''}${hasUnread ? ', unread' : ''}`,
+    groupTitle: (group: string, members: readonly string[], needsYou: number, open: number) =>
+      `${group} · ${members.join(', ')}\n${needsYou ? `${needsYou} ${plural(needsYou, 'needs', 'need')} you, ` : ''}${open} open`,
+    groupLabel: (group: string, members: readonly string[], needsYou: number) =>
+      `${group}, group of ${members.join(', ')}${needsYou ? `, ${needsYou} ${plural(needsYou, 'needs', 'need')} you` : ''}`,
+    inGroup: (bot: string, group: string) => `${bot} in ${group}`,
+    openGroupChat: (group: string) => `Open the ${group} conversation`,
     linkedPrs: 'Linked pull requests',
     openPr: (ref: string, state: string | null) => `Open pull request ${ref} on GitHub${state ? `, ${state}` : ''}`,
     snoozedBringBack: (day: string) => `Snoozed until ${day} · Bring back`,
@@ -332,12 +338,18 @@ const fr: Strings = {
 
   panel: {
     title: 'Bot Inbox',
-    filterByBot: 'Filtrer par bot',
+    filterByBot: 'Filtrer par bot ou groupe',
     all: 'Tous',
     botTitle: (bot, needsYou, open, hasUnread = false) =>
       `${bot} : ${needsYou ? `${needsYou} t'attendent, ` : ''}${open} ouvertes${hasUnread ? ', non lu' : ''}`,
     botLabel: (bot, needsYou, hasUnread = false) =>
       `${bot}${needsYou ? `, ${needsYou} t'attendent` : ''}${hasUnread ? ', non lu' : ''}`,
+    groupTitle: (group, members, needsYou, open) =>
+      `${group} · ${members.join(', ')}\n${needsYou ? `${needsYou} t'attendent, ` : ''}${open} ouvertes`,
+    groupLabel: (group, members, needsYou) =>
+      `${group}, groupe de ${members.join(', ')}${needsYou ? `, ${needsYou} t'attendent` : ''}`,
+    inGroup: (bot, group) => `${bot} dans ${group}`,
+    openGroupChat: (group) => `Ouvrir la conversation de ${group}`,
     linkedPrs: 'Pull requests liées',
     openPr: (ref, state) => `Ouvrir sur GitHub la PR ${ref}${state ? `, ${state}` : ''}`,
     snoozedBringBack: (day) => `Reportée au ${day} · Remettre`,
@@ -509,12 +521,19 @@ const ja: Strings = {
 
   panel: {
     title: 'Bot Inbox',
-    filterByBot: 'Botで絞り込み',
+    filterByBot: 'Botまたはグループで絞り込み',
     all: 'すべて',
     botTitle: (bot, needsYou, open, hasUnread = false) =>
       `${bot}: ${needsYou ? `要対応 ${needsYou}件、` : ''}オープン ${open}件${hasUnread ? '、未読あり' : ''}`,
     botLabel: (bot, needsYou, hasUnread = false) =>
       `${bot}${needsYou ? `、要対応 ${needsYou}件` : ''}${hasUnread ? '、未読あり' : ''}`,
+    groupTitle: (group, members, needsYou, open) =>
+      `${group} · ${members.join('、')}
+${needsYou ? `要対応 ${needsYou}件、` : ''}オープン ${open}件`,
+    groupLabel: (group, members, needsYou) =>
+      `${group}（グループ: ${members.join('、')}）${needsYou ? `、要対応 ${needsYou}件` : ''}`,
+    inGroup: (bot, group) => `${group}の${bot}`,
+    openGroupChat: (group) => `${group}の会話を開く`,
     linkedPrs: '関連プルリクエスト',
     openPr: (ref, state) => `GitHubでプルリクエスト ${ref} を開く${state ? `（${state}）` : ''}`,
     snoozedBringBack: (day) => `${day}までスヌーズ中 · 解除`,

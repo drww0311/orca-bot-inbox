@@ -18,6 +18,8 @@ import {
   prSummary,
   snoozeChoices,
   type BotChip,
+  type Choices,
+  type GroupChip,
   type GroupKey,
   type GroupView
 } from './view'
@@ -120,32 +122,160 @@ function Avatar({ name, src, size }: { name: string; src: string | null; size: n
   >`
 }
 
+/**
+ * Where a group's faces sit in a 28px slot, back to front: Orca's filled layout, made to sit beside
+ * square bot pictures, turned upside down so three members read as a triangle under the count badge.
+ */
+const FACE_SPOTS: Record<1 | 2 | 3, { x: number; y: number; size: number }[]> = {
+  1: [{ x: 2, y: 2, size: 24 }],
+  2: [
+    { x: 10, y: 10, size: 18 },
+    { x: 0, y: 0, size: 18 }
+  ],
+  3: [
+    { x: 12, y: 12, size: 16 },
+    { x: 0, y: 12, size: 16 },
+    { x: 6, y: 0, size: 16 }
+  ]
+}
+const FACE_SLOT = 28
+const FACE_GAP = 1.5
+
+/**
+ * A group's members as overlapping circles: up to three faces, past that two and a "+N". Each face
+ * is cut clear where a later one overlaps it, so the gap reads on any background, hover included.
+ */
+function GroupFaces({ members, size }: { members: GroupChip['members']; size: number }) {
+  const scale = size / FACE_SLOT
+  // the first member sits in front of the second; a fourth and beyond fold into "+N"
+  const [first, second, ...rest] = members
+  const shown = second ? [second, first!, ...(rest.length > 1 ? [null] : rest)] : members
+  const spots = FACE_SPOTS[Math.min(shown.length, 3) as 1 | 2 | 3].map((spot) => ({
+    x: spot.x * scale,
+    y: spot.y * scale,
+    size: spot.size * scale
+  }))
+  return html`<span class="faces" style=${`width:${size}px;height:${size}px`} aria-hidden="true">
+    ${shown.map((member, index) => {
+      const spot = spots[index]!
+      const cuts = spots.slice(index + 1).map((above) => {
+        const cx = above.x + above.size / 2 - spot.x
+        const cy = above.y + above.size / 2 - spot.y
+        const r = above.size / 2 + FACE_GAP
+        return `radial-gradient(circle at ${cx}px ${cy}px, transparent ${r}px, #000 ${r + 0.5}px)`
+      })
+      const mask = cuts.length ? `-webkit-mask-image:${cuts.join(',')};mask-image:${cuts.join(',')};` : ''
+      const place = `left:${spot.x}px;top:${spot.y}px;width:${spot.size}px;height:${spot.size}px;${mask}`
+      if (member === null)
+        return html`<span class="face more" style=${`${place}font-size:${Math.round(spot.size * 0.5)}px`}
+          >+${members.length - 2}</span
+        >`
+      return member.avatar
+        ? html`<img class="face" src=${member.avatar} alt="" style=${place} />`
+        : html`<span class="face more" style=${`${place}font-size:${Math.round(spot.size * 0.5)}px`}
+            >${member.name.charAt(0).toUpperCase()}</span
+          >`
+    })}
+  </span>`
+}
+
+/** The list's narrowing: one bot, one group, or neither for every bot. */
+type Scope = Pick<Choices, 'bot' | 'group'>
+const EVERY_BOT: Scope = { bot: null, group: null }
+
 function BotStrip({
   bots,
+  teams,
   current,
   onPick
 }: {
   bots: BotChip[]
-  current: string | null
-  onPick: (bot: string | null) => void
+  teams: GroupChip[]
+  current: Scope
+  onPick: (scope: Scope) => void
 }) {
   const strings = t().panel
-  return html`<div class="bots" role="group" aria-label=${strings.filterByBot}>
-    <button class="bot all" aria-pressed=${current === null} onClick=${() => onPick(null)}>${strings.all}</button>
+  const count = (needsYou: number) =>
+    needsYou ? html`<span class="count" aria-hidden="true">${needsYou}</span>` : null
+  // the strip scrolls sideways: each edge that hides tiles fades, so the strip says it holds more
+  const strip = useRef<HTMLDivElement>(null)
+  const [hidden, setHidden] = useState({ start: false, end: false })
+  const measure = () => {
+    const el = strip.current
+    if (!el) return
+    const start = el.scrollLeft > 1
+    const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1
+    setHidden((was) => (was.start === start && was.end === end ? was : { start, end }))
+  }
+  // each render may change a tile's width without resizing the strip: measure again after it
+  useEffect(measure)
+  useEffect(() => {
+    const observer = new ResizeObserver(measure)
+    if (strip.current) observer.observe(strip.current)
+    return () => observer.disconnect()
+  }, [])
+  // a mouse wheel turns vertically: the strip takes it sideways until it reaches an end, then the
+  // panel scrolls on
+  const onWheel = (event: WheelEvent) => {
+    const el = strip.current
+    if (!el || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
+    const before = el.scrollLeft
+    el.scrollLeft += event.deltaY
+    if (el.scrollLeft !== before) event.preventDefault()
+  }
+  const fades = [hidden.start ? 'fade-start' : '', hidden.end ? 'fade-end' : ''].join(' ').trim()
+  return html`<div
+    ref=${strip}
+    class=${`bots ${fades}`.trim()}
+    role="group"
+    aria-label=${strings.filterByBot}
+    onScroll=${measure}
+    onWheel=${onWheel}
+  >
+    <button
+      class="bot all"
+      aria-pressed=${current.bot === null && current.group === null}
+      onClick=${() => onPick(EVERY_BOT)}
+    >
+      ${strings.all}
+    </button>
+    ${teams.map(
+      (team) =>
+        html`<button
+          class="bot"
+          aria-pressed=${current.group === team.id}
+          title=${strings.groupTitle(
+            team.name,
+            team.members.map((member) => member.name),
+            team.needsYou,
+            team.open
+          )}
+          aria-label=${strings.groupLabel(
+            team.name,
+            team.members.map((member) => member.name),
+            team.needsYou
+          )}
+          onClick=${() => onPick(current.group === team.id ? EVERY_BOT : { bot: null, group: team.id })}
+        >
+          <${GroupFaces} members=${team.members} size=${26} />
+          ${count(team.needsYou)}
+        </button>`
+    )}
+    ${teams.length && bots.length ? html`<span class="strip-divider" aria-hidden="true"></span>` : null}
     ${bots.map(
       (bot) =>
         html`<button
           class="bot"
-          aria-pressed=${current === bot.name}
+          aria-pressed=${current.bot === bot.name}
           title=${strings.botTitle(bot.name, bot.needsYou, bot.open, bot.hasUnread)}
           aria-label=${strings.botLabel(bot.name, bot.needsYou, bot.hasUnread)}
-          onClick=${() => onPick(current === bot.name ? null : bot.name)}
+          onClick=${() => onPick(current.bot === bot.name ? EVERY_BOT : { bot: bot.name, group: null })}
         >
           <span class="bot-avatar">
             <${Avatar} name=${bot.name} src=${bot.avatar} size=${26} />
             ${bot.hasUnread ? html`<span class="unread-dot" aria-hidden="true"></span>` : null}
           </span>
-          ${bot.needsYou ? html`<span class="count" aria-hidden="true">${bot.needsYou}</span>` : null}
+          ${count(bot.needsYou)}
         </button>`
     )}
   </div>`
@@ -340,6 +470,7 @@ const dayLabel = (at: number) => t().dayLabel(at)
 function Detail({
   item,
   confirmWaiting,
+  room,
   state,
   onOpenChat,
   openNote,
@@ -349,6 +480,8 @@ function Detail({
 }: {
   item: BotItem
   confirmWaiting: boolean
+  /** The group whose room the item was raised in, by name. */
+  room: string | null
   state: DetailState | undefined
   onOpenChat: () => void
   openNote: string | null
@@ -403,7 +536,11 @@ function Detail({
     : null
   const chat =
     item.chatId || item.bot
-      ? html`<button class="quiet" onClick=${onOpenChat} aria-label=${strings.openChatOf(item.bot)}>
+      ? html`<button
+          class="quiet"
+          onClick=${onOpenChat}
+          aria-label=${room ? strings.openGroupChat(room) : strings.openChatOf(item.bot)}
+        >
           <span>${strings.openChat}</span><${Icon} name="external" size=${11} />
         </button>`
       : null
@@ -438,7 +575,7 @@ function Detail({
         <span
           class=${`dot ${confirmWaiting ? 'confirm' : item.status === 'needs_you' && !item.hasDecisions ? 'updates' : item.status}`}
         ></span
-        ><strong>${item.bot}</strong> ${waitLine(item, confirmWaiting)}
+        ><strong>${room ? strings.inGroup(item.bot, room) : item.bot}</strong> ${waitLine(item, confirmWaiting)}
       </p>
       ${
         asks
@@ -577,6 +714,7 @@ function Detail({
 
 function Row({
   item,
+  room,
   avatar,
   now,
   showBot,
@@ -596,6 +734,8 @@ function Row({
   onUndo
 }: {
   item: BotItem
+  /** The group whose room the item was raised in, by name. */
+  room: string | null
   avatar: string | null
   now: number
   showBot: boolean
@@ -621,6 +761,7 @@ function Row({
   const lead = [...item.prs].sort((a, b) => prSummary(a).rank - prSummary(b).rank)[0]
   const leadSummary = lead ? prSummary(lead) : null
   const strings = t().panel
+  const by = showBot ? (room ? strings.inGroup(item.bot, room) : item.bot) : room
   return html`<li
     id=${`item-${item.number}`}
     class=${[expanded ? 'expanded' : triage ? 'triage' : '', selected ? 'selected' : ''].join(' ').trim()}
@@ -641,9 +782,9 @@ function Row({
           >${item.title}</span
         >
         ${
-          !expanded && (showBot || ask)
+          !expanded && (by || ask)
             ? html`<span class="ask clamp1"
-                >${showBot ? html`<span class="by">${item.bot}</span>` : null}${showBot && ask ? ' · ' : ''}${ask ?? ''}</span
+                >${by ? html`<span class="by">${by}</span>` : null}${by && ask ? ' · ' : ''}${ask ?? ''}</span
               >`
             : null
         }
@@ -738,6 +879,7 @@ function Row({
             key=${folds?.seq ?? 0}
             item=${item}
             confirmWaiting=${confirmWaiting}
+            room=${room}
             state=${detail}
             onOpenChat=${onOpenChat}
             openNote=${openNote}
@@ -797,6 +939,7 @@ function Group({
                   html`<${Row}
                     key=${item.number}
                     item=${item}
+                    room=${board.groups.find((entry) => entry.id === item.groupId)?.name ?? null}
                     avatar=${board.avatars[item.bot] ?? null}
                     now=${board.loadedAt}
                     showBot=${showBot}
@@ -835,7 +978,7 @@ export function App() {
   const [board, setBoard] = useState<Board | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
-  const [bot, setBot] = useState<string | null>(null)
+  const [scope, setScope] = useState<Scope>(EVERY_BOT)
   const [open, setOpen] = useState<GroupKey[]>(DEFAULT_OPEN)
   const [uncapped, setUncapped] = useState<GroupKey[]>([])
   const [expanded, setExpanded] = useState<number | null>(null)
@@ -980,7 +1123,7 @@ export function App() {
     if (!item) return setFocus(null)
     setFoldsOpen({ number: item.number, open: focus.open ?? [], seq: Date.now() })
     setFocus(null)
-    setBot(null)
+    setScope(EVERY_BOT)
     const key: GroupKey = isSnoozed(item, Date.now()) ? 'snoozed' : groupOf(item, board.loadedAt, board.chats)
     setOpen((list) => (list.includes(key) ? list : [...list, key]))
     setUncapped((list) => (list.includes(key) ? list : [...list, key]))
@@ -1008,7 +1151,10 @@ export function App() {
     }
   }, [])
 
-  const view = useMemo(() => (board ? buildView(board, { bot, open, uncapped }) : null), [board, bot, open, uncapped])
+  const view = useMemo(
+    () => (board ? buildView(board, { ...scope, open, uncapped }) : null),
+    [board, scope, open, uncapped]
+  )
 
   // the keyboard walks the rows on screen, top to bottom; a row's own keys act on the selected card
   const [keysShown, setKeysShown] = useState(false)
@@ -1094,10 +1240,11 @@ export function App() {
     </main>`
   }
 
+  const scopeName = view.bot ?? view.teams.find((team) => team.id === view.team)?.name ?? null
   return html`<main>
     <div class="header">
       <div style="flex:1;min-width:0">
-        <p class="headline">${view.headline ?? (view.bot ? strings.nothingFor(view.bot) : strings.nothing)}</p>
+        <p class="headline">${view.headline ?? (scopeName ? strings.nothingFor(scopeName) : strings.nothing)}</p>
         <p class="since">
           ${view.unreadCount ? html`<strong class="fresh-count">${strings.unread(view.unreadCount)}</strong>${view.since ? ' · ' : ''}` : null}${view.since ? (view.unreadCount ? view.since.charAt(0).toLowerCase() + view.since.slice(1) : view.since) : view.unreadCount ? null : strings.carryOn}
         </p>
@@ -1132,7 +1279,12 @@ export function App() {
         : null
     }
     <p class="announce" role="status" aria-live="polite">${announce ?? ''}</p>
-    <${BotStrip} bots=${view.bots} current=${view.bot} onPick=${setBot} />
+    <${BotStrip}
+      bots=${view.bots}
+      teams=${view.teams}
+      current=${{ bot: view.bot, group: view.team }}
+      onPick=${setScope}
+    />
     ${
       board.failures.length
         ? html`<div class="notice" role="status">
