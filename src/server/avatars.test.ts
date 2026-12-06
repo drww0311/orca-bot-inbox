@@ -59,3 +59,13 @@ test('loads SVG mascot data URLs for Japanese bot names from custom directories'
     メインBot: `data:image/svg+xml;base64,${Buffer.from('<svg></svg>').toString('base64')}`
   })
 })
+
+test("a computer without the bots folder or the app drawings, or a paired server's bot, gets no avatar and no error", async () => {
+  const { botAvatars } = await import('./avatars')
+  const missing = join(tmpdir(), 'no-such-orca-bots-folder')
+  assert.deepEqual(await botAvatars(['Cofounder'], missing, [join(missing, 'assets')]), {})
+  const dir = await mkdtemp(join(tmpdir(), 'bots-'))
+  await mkdir(join(dir, 'cofounder'))
+  await writeFile(join(dir, 'cofounder', 'bot.json'), '{"name":"Cofounder","avatar":"mascot:N1"}')
+  assert.deepEqual(await botAvatars(['Cofounder', 'Reviewer'], dir, [missing]), {})
+})

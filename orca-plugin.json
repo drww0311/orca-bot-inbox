@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "bot-inbox",
   "name": "Bot Inbox",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Every item your Orca bots wait on you for, in one sidebar panel, what needs you first. Answer a bot's question from the panel, snooze an item until tomorrow or next week, see its pull requests, and count what needs you in the status bar.",
   "author": {
     "name": "ablause",
@@ -19,11 +19,11 @@
     {
       "path": "assets/screenshot-answer.png",
       "caption": "Answer a bot from the panel, or snooze the item",
-      "alt": "An unfolded item: the bot's question, three proposed replies with the recommended one marked, a field for your own answer, Send answer, Open chat and Snooze"
+      "alt": "An unfolded item: the bot's question over a card of three replies, the suggested one starred, Other... for your own words, chat and snooze icons"
     }
   ],
   "engines": {
-    "orca": ">=1.4.248"
+    "orca": ">=1.4.265"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -81,6 +81,9 @@
     ]
   },
   "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
     {
       "kind": "workspace:write"
     },

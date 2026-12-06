@@ -25,6 +25,15 @@ import {
 } from './view'
 
 const REFRESH_EVERY_MS = 3 * 60_000
+/** The replies a question lists before it points to the chat for the rest. */
+const MAX_REPLIES = 5
+/** The replies a question shows, the recommended first, as Orca orders them; the others keep the bot's order. */
+function shownReplies<Reply extends { recommended: boolean }>(replies: Reply[]): Reply[] {
+  return [...replies.filter((reply) => reply.recommended), ...replies.filter((reply) => !reply.recommended)].slice(
+    0,
+    MAX_REPLIES
+  )
+}
 /** How long a reply sent from a row can still be taken back. */
 const UNDO_MS = 4_000
 const FIRST_READ_RETRIES = 3
@@ -51,6 +60,35 @@ const PATHS = {
   ],
   clock: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z', 'M12 7v5l3 2'],
   check: ['M20 6 9 17l-5-5'],
+  star: [
+    'M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z'
+  ],
+  pr: [
+    'M21 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+    'M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+    'M13 6h3a2 2 0 0 1 2 2v7',
+    'M6 9v12'
+  ],
+  prDraft: [
+    'M21 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+    'M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+    'M18 6V5',
+    'M18 11v-1',
+    'M6 9v12'
+  ],
+  prMerged: ['M21 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z', 'M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z', 'M6 21V9a9 9 0 0 0 9 9'],
+  prClosed: [
+    'M21 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+    'M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+    'M6 9v12',
+    'm21 3-6 6',
+    'm21 9-6-6',
+    'M18 11.5V15'
+  ],
+  cross: ['M18 6 6 18', 'm6 6 12 12'],
+  chat: [
+    'M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z'
+  ],
   external: ['M15 3h6v6', 'M10 14 21 3', 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6']
 } as const
 
@@ -351,24 +389,51 @@ function Fold({
   </section>`
 }
 
-/** The pull requests linked to the item, each opening on GitHub: merging stays where its checks are. */
+/** The pull requests a card lists before folding the rest behind a count. */
+const PRS_SHOWN = 5
+const PR_ICONS = { open: 'pr', draft: 'prDraft', merged: 'prMerged', closed: 'prClosed' } as const
+
+/**
+ * The pull requests linked to the item, as Orca lists an item's links: a state glyph, the title or
+ * "PR #n", the repository named once when they share one, CI only where it can still change. What
+ * needs a look comes first; past five, the rest folds behind a count. Each opens on GitHub.
+ */
 function PullRequests({ prs }: { prs: LinkedPr[] }) {
+  const [all, setAll] = useState(false)
   if (!prs.length) return null
-  return html`<section class="prs" aria-label=${t().panel.linkedPrs}>
-    ${prs.map((pr) => {
+  const strings = t().panel
+  const repos = new Set(prs.map((pr) => pr.repo))
+  const oneRepo = repos.size === 1 ? prs[0]!.repo.split('/').pop()! : null
+  const sorted = [...prs].sort((a, b) => prSummary(a).rank - prSummary(b).rank || a.number - b.number)
+  const shown = all ? sorted : sorted.slice(0, PRS_SHOWN)
+  return html`<section class="prs" aria-label=${strings.linkedPrs}>
+    <p class="prs-head">${oneRepo ? strings.prsIn(oneRepo) : strings.prsHead}</p>
+    ${shown.map((pr) => {
       const summary = prSummary(pr)
+      const where = `${oneRepo ? '' : pr.repo}#${pr.number}`
+      const stateLabel = pr.state ? t().pr[pr.state] : strings.prNotRead
+      const ci = (pr.state === 'open' || pr.state === 'draft') && (pr.checks === 'success' || pr.checks === 'failure')
       return html`<button
         class="pr"
-        title=${pr.url}
-        aria-label=${t().panel.openPr(`${pr.repo}#${pr.number}`, pr.state ? summary.label : null)}
+        title=${[stateLabel, pr.checks ? summary.label : null, pr.repo].filter(Boolean).join(' · ')}
+        aria-label=${strings.openPr(`${pr.repo}#${pr.number}`, pr.state ? summary.label : null)}
         onClick=${() => void orca.shell?.openExternal(pr.url)}
       >
-        ${pr.state ? html`<span class=${`chip ${summary.tone}`}>${summary.label}</span>` : html`<span class="chip muted">PR</span>`}
-        <span class="pr-title clamp1">${pr.title ?? `${pr.repo}#${pr.number}`}</span>
-        <span class="muted tabular">${pr.title ? `${pr.repo.split('/')[1]}#${pr.number}` : ''}</span>
-        <${Icon} name="external" size=${11} />
+        <span class=${`pr-state ${pr.state ?? 'unread'}`}
+          ><${Icon} name=${PR_ICONS[pr.state ?? 'open']} size=${14}
+        /></span>
+        <span class=${`pr-title clamp1${pr.title ? '' : ' muted'}`}>${pr.title ?? strings.prNumber(pr.number)}</span>
+        <span class="muted tabular">${pr.title ? where : oneRepo ? '' : pr.repo}</span>
+        ${ci ? html`<span class=${`pr-ci ${pr.checks}`}><${Icon} name=${pr.checks === 'success' ? 'check' : 'cross'} size=${12} /></span>` : html`<span></span>`}
       </button>`
     })}
+    ${
+      sorted.length > PRS_SHOWN
+        ? html`<button class="link prs-more" aria-expanded=${all} onClick=${() => setAll(!all)}>
+            ${all ? strings.showLess : strings.morePrs(sorted.length - PRS_SHOWN)}
+          </button>`
+        : null
+    }
   </section>`
 }
 
@@ -379,11 +444,14 @@ function PullRequests({ prs }: { prs: LinkedPr[] }) {
 function Snooze({
   item,
   local,
-  onSnooze
+  onSnooze,
+  compact = false
 }: {
   item: BotItem
   local: boolean
   onSnooze: (until: number | null) => void
+  /** An icon in the card's corner, its words in its tooltip; the menu opens towards the card. */
+  compact?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLSpanElement | null>(null)
@@ -403,6 +471,18 @@ function Snooze({
     document.addEventListener('pointerdown', outside)
     return () => document.removeEventListener('pointerdown', outside)
   }, [open])
+  if (isSnoozed(item, now) && compact) {
+    const label = local
+      ? strings.snoozedBringBack(dayLabel(item.snoozedUntil!))
+      : strings.snoozedInOrca(dayLabel(item.snoozedUntil!))
+    return local
+      ? html`<button class="icon-button small on" onClick=${() => onSnooze(null)} title=${label} aria-label=${label}>
+          <${Icon} name="clock" size=${14} />
+        </button>`
+      : html`<span class="icon-button small on static" title=${label} role="img" aria-label=${label}
+          ><${Icon} name="clock" size=${14}
+        /></span>`
+  }
   if (isSnoozed(item, now))
     return local
       ? html`<button class="quiet" onClick=${() => onSnooze(null)}>
@@ -425,17 +505,23 @@ function Snooze({
     }}
   >
     <button
-      class="quiet"
+      class=${compact ? 'icon-button small' : 'quiet'}
       ref=${trigger}
       aria-expanded=${open}
       aria-controls=${`snooze-${item.number}`}
+      aria-label=${compact ? strings.snooze : undefined}
+      title=${compact ? strings.snooze : undefined}
       onClick=${() => setOpen(!open)}
     >
-      <${Icon} name="clock" size=${13} />${strings.snooze}
+      <${Icon} name="clock" size=${compact ? 14 : 13} />${compact ? null : strings.snooze}
     </button>
     ${
       open
-        ? html`<span class="menu" id=${`snooze-${item.number}`} aria-label=${strings.snoozeMenu}>
+        ? html`<span
+            class=${`menu${compact ? ' end' : ''}`}
+            id=${`snooze-${item.number}`}
+            aria-label=${strings.snoozeMenu}
+          >
             ${snoozeChoices(now).map(
               (choice) =>
                 html`<button
@@ -472,10 +558,11 @@ function Detail({
   confirmWaiting,
   room,
   state,
-  onOpenChat,
   openNote,
-  snoozedHere,
-  onSnooze,
+  quick,
+  answers,
+  onAnswer,
+  onUndo,
   folds = []
 }: {
   item: BotItem
@@ -483,13 +570,14 @@ function Detail({
   /** The group whose room the item was raised in, by name. */
   room: string | null
   state: DetailState | undefined
-  onOpenChat: () => void
   openNote: string | null
-  snoozedHere: boolean
-  onSnooze: (until: number | null) => void
+  /** The answer given from this panel, while it waits out its undo delay, leaves, or is refused. */
+  quick: QuickState | undefined
+  answers: Answer[] | undefined
+  onAnswer: (answers: Answer[]) => void
+  onUndo: () => void
   folds?: FocusRequest['open']
 }) {
-  const later = html`<${Snooze} item=${item} local=${snoozedHere} onSnooze=${onSnooze} />`
   const strings = t().panel
   const [explained, setExplained] = useState(false)
   // "Read more" only when three lines really cut the text, measured once it is drawn
@@ -502,56 +590,143 @@ function Detail({
   const [descriptionOpen, setDescriptionOpen] = useState<boolean | null>(folds.includes('detail') ? true : null)
   const [historyOpen, setHistoryOpen] = useState(folds.includes('history'))
   const [historyAll, setHistoryAll] = useState(false)
-  // per question: the reply picked in its list, or what the person typed instead
-  const [picked, setPicked] = useState<Record<number, string>>({})
-  const [typed, setTyped] = useState<Record<number, string>>({})
-  const [sending, setSending] = useState<'idle' | 'sending' | 'sent'>('idle')
-  const [sendNote, setSendNote] = useState<string | null>(null)
   const now = Date.now()
   const decisions = state?.status === 'ready' ? state.detail.decisions : []
-  const replyOf = (index: number) => (typed[index]?.trim() ? typed[index]!.trim() : (picked[index] ?? ''))
-  // the panel answers what the bot asks; the chat stays one press away for anything longer
-  const canAnswer = item.status === 'needs_you' && decisions.length > 0 && sending !== 'sent'
-  const ready = canAnswer && decisions.every((_, index) => replyOf(index))
-  async function send(): Promise<void> {
-    setSending('sending')
-    setSendNote(null)
-    try {
-      const answer = await orca.plugin.request('item.answer', {
-        number: item.number,
-        answers: decisions.map((decision, index) => ({ question: plainText(decision.question), reply: replyOf(index) }))
+  // the answer, once given, belongs to the panel: it leaves after the undo delay even if this card folds
+  const given = quick !== undefined && typeof quick === 'string'
+  const failed = quick !== undefined && typeof quick !== 'string' ? quick.error : null
+  const canAnswer = item.status === 'needs_you' && decisions.length > 0 && !given
+  // per question, the reply held for it, picked or typed; the rest stays open
+  const [held, setHeld] = useState<Record<number, string>>(() =>
+    Object.fromEntries(
+      (answers ?? []).flatMap((answer) => {
+        const at = decisions.findIndex((decision) => plainText(decision.question) === answer.question)
+        return at >= 0 ? [[at, answer.reply]] : []
       })
-      setSending(answer.sent ? 'sent' : 'idle')
-      setSendNote(answer.sent ? null : (answer.reason ?? strings.notSent))
-    } catch (failure) {
-      setSending('idle')
-      setSendNote(failure instanceof Error ? failure.message : String(failure))
-    }
+    )
+  )
+  const [typed, setTyped] = useState<Record<number, string>>({})
+  const [reopened, setReopened] = useState<number | null>(null)
+  const replyAt = (index: number): string | undefined => {
+    if (given && answers)
+      return answers.find((answer) => answer.question === plainText(decisions[index]!.question))?.reply
+    return held[index]
   }
-  const single = decisions.length === 1 && replyOf(0) && !typed[0]?.trim() ? replyOf(0) : null
-  const submit = canAnswer
-    ? html`<button class="answer" disabled=${!ready || sending === 'sending'} onClick=${() => void send()}>
-        ${sending === 'sending' ? strings.sending : strings.send(single)}
-      </button>`
-    : null
-  const chat =
-    item.chatId || item.bot
-      ? html`<button
-          class="quiet"
-          onClick=${onOpenChat}
-          aria-label=${room ? strings.openGroupChat(room) : strings.openChatOf(item.bot)}
-        >
-          <span>${strings.openChat}</span><${Icon} name="external" size=${11} />
-        </button>`
-      : null
-  // setting aside is for what waits on you (or awaits confirmation): a card the bot actively holds is not yours to postpone
-  const snoozable = item.status === 'needs_you' || confirmWaiting || isSnoozed(item, now)
-  const actions = html`<div class="actions">${submit}${chat}${sending === 'sent' || !snoozable ? null : later}</div>`
+  // one question at a time, as Orca steps them: the first without a reply, or the one reopened to change it
+  const open = canAnswer ? (reopened ?? decisions.findIndex((_, index) => held[index] === undefined)) : -1
+  const openIndex = open >= 0 ? open : null
+  const answersOf = (replies: Record<number, string>): Answer[] =>
+    decisions.flatMap((decision, index) =>
+      replies[index] ? [{ question: plainText(decision.question), reply: replies[index]! }] : []
+    )
+  // after a pick the keyboard lands on what comes next: the next question, or Undo once all is answered
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const [focusNext, setFocusNext] = useState<'open' | 'undo' | null>(null)
+  useEffect(() => {
+    if (!focusNext) return
+    const root = rootRef.current
+    const target =
+      focusNext === 'undo'
+        ? root?.querySelector<HTMLElement>('.pending button')
+        : (root?.querySelector<HTMLElement>('.ask-block.open .reply.chosen') ??
+          root?.querySelector<HTMLElement>('.ask-block.open button.reply, .ask-block.open input'))
+    target?.focus()
+    setFocusNext(null)
+  })
+  function hold(index: number, reply: string): void {
+    const next = { ...held, [index]: reply }
+    setHeld(next)
+    setTyped((all) => ({ ...all, [index]: '' }))
+    setReopened(null)
+    // the last open question answered: the whole answer leaves, with a few seconds to take it back
+    if (decisions.every((_, at) => next[at] !== undefined)) {
+      onAnswer(answersOf(next))
+      setFocusNext('undo')
+    } else setFocusNext('open')
+  }
+  function holdOwn(index: number): void {
+    const words = typed[index]?.trim()
+    const recommended = decisions[index]?.replies.find((reply) => reply.recommended)
+    if (words) hold(index, words)
+    else if (recommended) hold(index, plainText(recommended.label))
+  }
+  function change(index: number): void {
+    if (quick === 'pending') onUndo()
+    setReopened(index)
+    setFocusNext('open')
+  }
+  function undo(): void {
+    onUndo()
+    // all answered, the last one reopens; sent early, the first left open does
+    setReopened(decisions.every((_, index) => held[index] !== undefined) ? decisions.length - 1 : null)
+    setFocusNext('open')
+  }
+  const ownInput = (index: number, label: string, placeholder: string, className = 'own inline') =>
+    html`<input
+      class=${className}
+      data-own=${index}
+      type="text"
+      maxlength="1000"
+      aria-label=${label}
+      placeholder=${placeholder}
+      value=${typed[index] ?? ''}
+      onInput=${(event: Event) => {
+        const value = (event.target as HTMLInputElement).value
+        setTyped((all) => ({ ...all, [index]: value }))
+      }}
+      onKeyDown=${(event: KeyboardEvent) => {
+        if (event.key !== 'Enter' || event.isComposing) return
+        event.preventDefault()
+        holdOwn(index)
+      }}
+    />`
+  // the digits answer the open question, as the keycaps beside its replies promise; the next digit writes your own
+  const latestAsk = useRef({ decisions, openIndex, hold })
+  latestAsk.current = { decisions, openIndex, hold }
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const { decisions: asked, openIndex: at, hold: answer } = latestAsk.current
+      const target = event.target as HTMLElement
+      if (at === null || event.defaultPrevented || event.repeat) return
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !/^[1-9]$/.test(event.key)) return
+      if (target.closest('input, textarea, select, [role="menu"]')) return
+      const digit = Number(event.key)
+      const replies = shownReplies(asked[at]!.replies)
+      if (!replies.length) return
+      if (digit <= replies.length) answer(at, plainText(replies[digit - 1]!.label))
+      else if (digit === replies.length + 1)
+        rootRef.current?.querySelector<HTMLInputElement>(`input[data-own="${at}"]`)?.focus()
+      else return
+      event.preventDefault()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+  const heldCount = Object.keys(held).length
+  const pendingLabel = (answers ?? []).map((answer) => answer.reply).join(', ')
+  // several replies are already listed above it: the line only says they are leaving
+  const leaves = (answers?.length ?? 0) > 1 ? strings.answersLeave : strings.answerLeaves(pendingLabel)
+  // no Send button: the last pick is the answer; Undo stands in its place while it waits
+  const submit =
+    quick === 'pending'
+      ? html`<p class="pending">
+          <span>${leaves}</span>
+          <button class="answer" onClick=${undo} aria-label=${strings.undoLabel(pendingLabel)}>${strings.undo}</button>
+        </p>`
+      : quick === 'sending'
+        ? html`<p class="pending">${strings.sending}</p>`
+        : failed && canAnswer && heldCount
+          ? html`<button class="answer" onClick=${() => onAnswer(answersOf(held))}>${strings.sendAgain}</button>`
+          : canAnswer && decisions.length > 1 && heldCount > 0 && openIndex !== null && reopened === null
+            ? html`<button class="quiet" onClick=${() => onAnswer(answersOf(held))}>${strings.sendNow}</button>`
+            : null
+  // opening the chat and setting the card aside live in its corner, beside its age: the row under it is the answer's
+  const actions = submit ? html`<div class="actions">${submit}</div>` : null
   const sentNote =
-    sending === 'sent'
-      ? html`<p class="sent" role="status"><${Icon} name="check" size=${12} />${strings.sentTo(item.bot)}</p>`
-      : sendNote
-        ? html`<p class="note error" role="alert">${sendNote}</p>`
+    quick === 'sent'
+      ? html`<p class="sent"><${Icon} name="check" size=${12} />${strings.sentTo(item.bot)}</p>`
+      : failed
+        ? html`<p class="note error" role="alert">${failed}</p>`
         : null
   if (!state || state.status === 'loading')
     return html`<div class="detail">
@@ -569,7 +744,10 @@ function Detail({
   // with an explanation above, the description folds even when short: the same facts are not shown twice
   const showDescription = descriptionOpen ?? (!longDescription && !detail.explanation)
   const history = historyAll ? detail.history : detail.history.slice(0, HISTORY_SHOWN)
-  return html`<div class="detail">
+  return html`<div class="detail" ref=${rootRef}>
+    <p class="visually-hidden" role="status" aria-live="polite">
+      ${quick === 'pending' ? leaves : quick === 'sent' ? strings.sentTo(item.bot) : ''}
+    </p>
     <section class="decision" aria-label=${asks ? strings.botAsks : strings.itemStands}>
       <p class="who">
         <span
@@ -579,67 +757,102 @@ function Detail({
       </p>
       ${
         asks
-          ? detail.decisions.map(
-              (decision, index) =>
-                html`<div class="ask-block">
-                  <p class="q">
-                    ${detail.decisions.length > 1 ? html`<span class="q-n tabular">${index + 1}.</span>` : null}<${InlineText}
-                      parts=${parseInline(decision.question)}
-                    />
-                  </p>
+          ? detail.decisions.map((decision, index) => {
+              const several = detail.decisions.length > 1
+              const number = several ? html`<span class="q-n tabular">${index + 1}.</span>` : null
+              const reply = replyAt(index)
+              const isOpen = index === openIndex
+              // an answered question folds to one line, and stays one press away from a change
+              if (!isOpen && reply !== undefined)
+                return html`<div class="answered-line">
                   ${
-                    decision.replies.length
-                      ? html`<ol class="replies" aria-label=${strings.suggested}>
-                            ${decision.replies.slice(0, 5).map((reply, at) => {
-                              const label = plainText(reply.label)
-                              const chosen = picked[index] === label && !typed[index]?.trim()
-                              const inner = html`<span class="k tabular">${at + 1}</span>
-                                <span>${label}</span>
-                                ${reply.recommended ? html`<span class="tag">${strings.recommended}</span>` : html`<span></span>`}`
-                              return html`<li class=${reply.recommended ? 'recommended' : ''}>
-                                ${
-                                  canAnswer
-                                    ? html`<button
-                                        class=${`reply${chosen ? ' chosen' : ''}`}
-                                        aria-pressed=${chosen}
-                                        onClick=${() => {
-                                          setPicked((all) => ({ ...all, [index]: label }))
-                                          setTyped((all) => ({ ...all, [index]: '' }))
-                                        }}
-                                      >
-                                        ${inner}
-                                      </button>`
-                                    : inner
-                                }
-                              </li>`
-                            })}
-                          </ol>
-                          ${decision.replies.length > 5 ? html`<p class="muted small">${strings.moreReplies(decision.replies.length - 5)}</p>` : null}`
-                      : null
-                  }
-                  ${
-                    canAnswer
-                      ? html`<input
-                          class="own"
-                          type="text"
-                          maxlength="1000"
-                          aria-label=${decision.replies.length ? strings.ownAnswer : strings.yourAnswer}
-                          placeholder=${decision.replies.length ? strings.writeOwn : strings.write}
-                          value=${typed[index] ?? ''}
-                          onInput=${(event: Event) => {
-                            const value = (event.target as HTMLInputElement).value
-                            setTyped((all) => ({ ...all, [index]: value }))
-                          }}
-                          onKeyDown=${(event: KeyboardEvent) => {
-                            if (event.key === 'Enter' && ready) void send()
-                          }}
-                        />`
-                      : decision.replies.length
-                        ? null
-                        : html`<p class="free muted">${strings.freeAnswer}</p>`
+                    canAnswer || quick === 'pending'
+                      ? html`<button class="answered" onClick=${() => change(index)} title=${strings.change}>
+                          <${Icon} name="check" size=${13} />
+                          <span class="aq">${number}${plainText(decision.question)}</span>
+                          <span class="ar">${reply}</span>
+                          <span class="change">${strings.change}</span>
+                        </button>`
+                      : html`<p class="answered">
+                          <${Icon} name="check" size=${13} />
+                          <span class="aq">${number}${plainText(decision.question)}</span>
+                          <span class="ar">${reply}</span>
+                        </p>`
                   }
                 </div>`
-            )
+              // a question still to come, or left without an answer, waits as one muted line
+              if (!isOpen && (canAnswer || given))
+                return html`<p class="upcoming">${number}${plainText(decision.question)}</p>`
+              const keyClass = `k tabular${isOpen ? ' key' : ''}`
+              const replies = shownReplies(decision.replies)
+              return html`<div class=${`ask-block${isOpen ? ' open' : ''}`}>
+                <p class="q">${number}<${InlineText} parts=${parseInline(decision.question)} /></p>
+                ${
+                  replies.length
+                    ? html`<ol class="replies" aria-label=${plainText(decision.question)}>
+                          ${replies.map((option, at) => {
+                            const label = plainText(option.label)
+                            const chosen = reply === label
+                            const inner = html`<span class=${keyClass} aria-hidden="true">${at + 1}</span>
+                              <span class="label" title=${label}>${label}</span>
+                              ${
+                                option.recommended
+                                  ? html`<span
+                                      class="star"
+                                      role="img"
+                                      aria-label=${strings.recommended}
+                                      title=${strings.recommended}
+                                      ><${Icon} name="star" size=${13}
+                                    /></span>`
+                                  : null
+                              }
+                              ${chosen ? html`<span class="picked"><${Icon} name="check" size=${13} /></span>` : null}`
+                            return html`<li class=${option.recommended ? 'recommended' : ''}>
+                              ${
+                                isOpen
+                                  ? html`<button
+                                      class=${`reply${chosen ? ' chosen' : ''}`}
+                                      aria-pressed=${chosen}
+                                      aria-keyshortcuts=${String(at + 1)}
+                                      onClick=${() => hold(index, label)}
+                                    >
+                                      ${inner}
+                                    </button>`
+                                  : html`<div class=${`reply static${chosen ? ' chosen' : ''}`}>
+                                      ${inner}${chosen ? html`<span class="visually-hidden">${strings.answeredMark}</span>` : null}
+                                    </div>`
+                              }
+                            </li>`
+                          })}
+                          ${
+                            isOpen
+                              ? html`<li class="other">
+                                  <label class="reply">
+                                    <span class=${keyClass} aria-hidden="true">${replies.length + 1}</span>
+                                    ${ownInput(index, strings.ownAnswer, strings.writeOwn)}
+                                    ${
+                                      typed[index]?.trim()
+                                        ? html`<button
+                                            class="enter"
+                                            onClick=${() => holdOwn(index)}
+                                            aria-label=${strings.send(null)}
+                                          >
+                                            <span class="k tabular key" aria-hidden="true">↵</span>
+                                          </button>`
+                                        : null
+                                    }
+                                  </label>
+                                </li>`
+                              : null
+                          }
+                        </ol>
+                        ${decision.replies.length > MAX_REPLIES ? html`<p class="muted small">${strings.moreReplies(decision.replies.length - MAX_REPLIES)}</p>` : null}`
+                    : isOpen
+                      ? ownInput(index, strings.yourAnswer, strings.write, 'own')
+                      : html`<p class="free muted">${strings.freeAnswer}</p>`
+                }
+              </div>`
+            })
           : confirmWaiting
             ? html`<p class="confirm-note">${strings.confirmWaitingNote}</p>`
             : item.waitsOn
@@ -726,11 +939,13 @@ function Row({
   folds,
   snoozedHere,
   quick,
+  answers,
   selected,
   onToggle,
   onOpenChat,
   onSnooze,
   onQuick,
+  onAnswer,
   onUndo
 }: {
   item: BotItem
@@ -747,11 +962,13 @@ function Row({
   folds: { open: FocusRequest['open']; seq: number } | null
   snoozedHere: boolean
   quick: QuickState | undefined
+  answers: Answer[] | undefined
   selected: boolean
   onToggle: () => void
   onOpenChat: () => void
   onSnooze: (until: number | null) => void
   onQuick: () => void
+  onAnswer: (answers: Answer[]) => void
   onUndo: () => void
 }) {
   // what waits on you (including confirm-waiting) gets a bar under the row, shown on hover or keyboard focus
@@ -824,6 +1041,31 @@ function Row({
       </span>
     </button>
     ${
+      expanded
+        ? html`<div class="cardbar">
+            ${
+              item.chatId || item.bot
+                ? html`<button
+                    class="icon-button small"
+                    onClick=${onOpenChat}
+                    title=${strings.openChat}
+                    aria-label=${room ? strings.openGroupChat(room) : strings.openChatOf(item.bot)}
+                  >
+                    <${Icon} name="chat" size=${14} />
+                  </button>`
+                : null
+            }
+            ${
+              // setting aside is for what waits on you (or awaits confirmation), and not once it is answered
+              (item.status === 'needs_you' || confirmWaiting || isSnoozed(item, now)) &&
+              (quick === undefined || typeof quick !== 'string')
+                ? html`<${Snooze} item=${item} local=${snoozedHere} onSnooze=${onSnooze} compact=${true} />`
+                : null
+            }
+          </div>`
+        : null
+    }
+    ${
       triage
         ? html`<div class=${`quickbar${quick ? ' active' : ''}`}>
             ${
@@ -831,8 +1073,8 @@ function Row({
                 ? html`<button
                     class="icon-button small undo"
                     onClick=${onUndo}
-                    title=${strings.undoTitle(item.quickReply?.label ?? '')}
-                    aria-label=${strings.undoLabel(item.quickReply?.label ?? '')}
+                    title=${strings.undoTitle(answers?.map((answer) => answer.reply).join(', ') ?? '')}
+                    aria-label=${strings.undoLabel(answers?.map((answer) => answer.reply).join(', ') ?? '')}
                   >
                     ${strings.undo}
                   </button>`
@@ -881,10 +1123,11 @@ function Row({
             confirmWaiting=${confirmWaiting}
             room=${room}
             state=${detail}
-            onOpenChat=${onOpenChat}
             openNote=${openNote}
-            snoozedHere=${snoozedHere}
-            onSnooze=${onSnooze}
+            quick=${quick}
+            answers=${answers}
+            onAnswer=${onAnswer}
+            onUndo=${onUndo}
             folds=${folds?.open ?? []}
           />`
         : null
@@ -892,12 +1135,14 @@ function Row({
   </li>`
 }
 
-/** A one-gesture answer from the row: under way, gone, or refused with why. */
+/** An answer given from the panel: waiting out its undo delay, under way, gone, or refused with why. */
 type QuickState = 'pending' | 'sending' | 'sent' | { error: string }
+type Answer = { question: string; reply: string }
 
 type RowActions = {
   quick: (item: BotItem) => QuickState | undefined
-  onQuick: (item: BotItem) => void
+  answers: (item: BotItem) => Answer[] | undefined
+  onQuick: (item: BotItem, answers?: Answer[]) => void
   onUndo: (item: BotItem) => void
   selected: number | null
   expanded: number | null
@@ -951,11 +1196,13 @@ function Group({
                     folds=${actions.foldsOpen?.number === item.number ? actions.foldsOpen : null}
                     snoozedHere=${board.snoozedHere.includes(item.number)}
                     quick=${actions.quick(item)}
+                    answers=${actions.answers(item)}
                     selected=${actions.selected === item.number}
                     onToggle=${() => actions.onToggle(item)}
                     onOpenChat=${() => actions.onOpenChat(item)}
                     onSnooze=${(until: number | null) => actions.onSnooze(item, until)}
                     onQuick=${() => actions.onQuick(item)}
+                    onAnswer=${(answers: Answer[]) => actions.onQuick(item, answers)}
                     onUndo=${() => actions.onUndo(item)}
                   />`
               )}
@@ -1010,6 +1257,7 @@ export function App() {
 
   // a reply from the row leaves after a few seconds, so a slip of the finger can still be taken back
   const [quick, setQuick] = useState<Record<string, QuickState>>({})
+  const [quickAnswers, setQuickAnswers] = useState<Record<string, Answer[]>>({})
   const quickKey = (item: BotItem) => `${item.number}:${item.questionId ?? ''}`
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
   const [announce, setAnnounce] = useState<string | null>(null)
@@ -1017,24 +1265,34 @@ export function App() {
     setAnnounce(text)
     setTimeout(() => setAnnounce((current) => (current === text ? null : current)), 6_000)
   }
-  function quickAnswer(item: BotItem): void {
+  /** The row's one gesture sends the recommended reply; the card sends what was picked for each question. */
+  function quickAnswer(item: BotItem, answers?: Answer[]): void {
     const key = quickKey(item)
-    if (!item.quickReply || quick[key]) return
+    const given =
+      answers ?? (item.quickReply ? [{ question: item.quickReply.question, reply: item.quickReply.label }] : [])
+    // a refused answer can be sent again; one waiting or gone cannot be sent twice
+    if (!given.length || (quick[key] && typeof quick[key] === 'string')) return
+    setQuickAnswers((all) => ({ ...all, [key]: given }))
     setQuick((all) => ({ ...all, [key]: 'pending' }))
-    timers.current[key] = setTimeout(() => void deliver(item, key), UNDO_MS)
+    // an unfolded card says it itself; a folded row has only this line to say so
+    if (expanded !== item.number) say(t().panel.answerLeaves(given.map((answer) => answer.reply).join(', ')))
+    timers.current[key] = setTimeout(() => void deliver(item, key, given), UNDO_MS)
   }
   function undoQuick(item: BotItem): void {
     const key = quickKey(item)
     clearTimeout(timers.current[key])
     delete timers.current[key]
+    setAnnounce(null)
     setQuick((all) => {
       const next = { ...all }
       delete next[key]
       return next
     })
-    document.querySelector<HTMLButtonElement>(`button.item[data-number="${item.number}"]`)?.focus()
+    // an unfolded card puts the keyboard back on the question itself
+    if (expanded !== item.number)
+      document.querySelector<HTMLButtonElement>(`button.item[data-number="${item.number}"]`)?.focus()
   }
-  async function deliver(item: BotItem, key: string): Promise<void> {
+  async function deliver(item: BotItem, key: string, answers: Answer[]): Promise<void> {
     delete timers.current[key]
     setQuick((all) => ({ ...all, [key]: 'sending' }))
     // the card is about to leave Needs you: the keyboard goes on with the next one
@@ -1044,14 +1302,24 @@ export function App() {
     try {
       const answer = await orca.plugin.request('item.answer', {
         number: item.number,
-        answers: [{ question: item.quickReply!.question, reply: item.quickReply!.label }]
+        bot: item.bot,
+        answers
       })
       setQuick((all) => ({
         ...all,
         [key]: answer.sent ? 'sent' : { error: answer.reason ?? t().panel.notSent }
       }))
       if (answer.sent) {
-        say(t().panel.quickSent(item.quickReply!.label, item.bot, item.number, t().status.waiting))
+        // an unfolded card says it is sent itself
+        if (latest.current.expanded !== item.number)
+          say(
+            t().panel.quickSent(
+              answers.map((answer) => answer.reply).join(', '),
+              item.bot,
+              item.number,
+              t().status.waiting
+            )
+          )
         if (hadFocus) (rows[at + 1] ?? rows[at - 1])?.focus()
       }
     } catch (failure) {
@@ -1066,7 +1334,7 @@ export function App() {
     if (details[item.number]?.status === 'ready') return
     setDetails((all) => ({ ...all, [item.number]: { status: 'loading' } }))
     try {
-      const detail = await orca.plugin.request('item.show', { number: item.number })
+      const detail = await orca.plugin.request('item.show', { number: item.number, bot: item.bot })
       setDetails((all) => ({ ...all, [item.number]: { status: 'ready', detail } }))
     } catch (failure) {
       const reason = failure instanceof Error ? failure.message : String(failure)
@@ -1267,6 +1535,8 @@ export function App() {
             <dd>${strings.keys.move}</dd>
             <dt><kbd>↵</kbd></dt>
             <dd>${strings.keys.send}</dd>
+            <dt><kbd>1</kbd>…<kbd>9</kbd></dt>
+            <dd>${strings.keys.pick}</dd>
             <dt><kbd>→</kbd> <kbd>←</kbd></dt>
             <dd>${strings.keys.fold}</dd>
             <dt><kbd>R</kbd></dt>
@@ -1313,6 +1583,7 @@ export function App() {
                   openNote,
                   foldsOpen,
                   quick: (item: BotItem) => quick[quickKey(item)],
+                  answers: (item: BotItem) => quickAnswers[quickKey(item)],
                   onQuick: quickAnswer,
                   onUndo: undoQuick,
                   selected,

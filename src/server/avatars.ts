@@ -67,12 +67,18 @@ export function mascotFile(files: readonly string[], mascot: string): string | u
 
 const cache = new Map<string, string>()
 
+/**
+ * Each named bot's mascot as a data URL. A bot whose folder is not on this computer (one of a
+ * paired server) or an app whose drawings are elsewhere gets none: the panel draws its initial,
+ * never an error.
+ */
 export async function botAvatars(
   names: readonly string[],
   botsDir = BOTS_DIR,
   assetDirs: readonly string[] = appAssetDirs()
 ): Promise<Record<string, string>> {
-  const mascots = await mascotsByBot(botsDir)
+  const mascots = await mascotsByBot(botsDir).catch(() => new Map<string, string>())
+  if (!mascots.size) return {}
   for (const dir of assetDirs) {
     const files = await readdir(dir).catch(() => null)
     if (!files) continue
@@ -83,7 +89,8 @@ export async function botAvatars(
       if (!file) continue
       const full = join(dir, file)
       if (!cache.has(full)) {
-        const svg = await readFile(full)
+        const svg = await readFile(full).catch(() => null)
+        if (!svg) continue
         cache.set(full, `data:image/svg+xml;base64,${svg.toString('base64')}`)
       }
       avatars[name] = cache.get(full)!
