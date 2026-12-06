@@ -12,15 +12,21 @@ import {
   snoozeChoices
 } from './view'
 
-const board = (items: Board['items'], avatars: Board['avatars'] = {}, chats: Board['chats'] = null): Board => ({
+const board = (
+  items: Board['items'],
+  avatars: Board['avatars'] = {},
+  chats: Board['chats'] = null,
+  groups: Board['groups'] = []
+): Board => ({
   loadedAt: NOW,
   failures: [],
   items,
+  groups,
   avatars,
   snoozedHere: [],
   chats
 })
-const chosen = { bot: null, open: DEFAULT_OPEN, uncapped: [] }
+const chosen = { bot: null, group: null, open: DEFAULT_OPEN, uncapped: [] }
 
 const sample = board(
   [
@@ -96,6 +102,43 @@ test('filters narrow the list, fall back when their value left, and tell a filte
   assert.equal(buildView(board([]), chosen).empty, 'none')
 })
 
+test("a group's tile shows its members' faces in order and narrows the list to their items", () => {
+  const devGroup = { id: 'g1', name: 'Dev Group', members: ['Security Officer', 'Release Manager', 'DevEx Engineer'] }
+  const idle = { id: 'g2', name: 'Idle', members: ['Daily Reporter'] }
+  const grouped = board(sample.items, { 'Release Manager': 'data:image/svg+xml;base64,AA' }, null, [devGroup, idle])
+  const all = buildView(grouped, chosen)
+  assert.deepEqual(
+    all.teams.map((team) => [
+      team.name,
+      team.members.map((m) => [m.name, m.avatar !== null]),
+      team.needsYou,
+      team.open
+    ]),
+    [
+      [
+        'Dev Group',
+        [
+          ['Security Officer', false],
+          ['Release Manager', true],
+          ['DevEx Engineer', false]
+        ],
+        3,
+        3
+      ]
+    ]
+  )
+  const narrowed = buildView(grouped, { ...chosen, group: 'g1' })
+  assert.equal(narrowed.team, 'g1')
+  assert.deepEqual(narrowed.groups.flatMap((group) => group.rows.map((row) => row.bot)).sort(), [
+    'DevEx Engineer',
+    'Release Manager',
+    'Release Manager'
+  ])
+  assert.equal(narrowed.headline, "Dev Group : 3 cartes t'attendent chez 2 bots")
+  assert.equal(buildView(grouped, { ...chosen, bot: 'Bot Father', group: 'g1' }).team, null)
+  assert.equal(buildView(grouped, { ...chosen, group: 'g2' }).team, null)
+})
+
 test('a snoozed item leaves its group and the count for a folded Reportées group, soonest first', () => {
   const view = buildView(
     board([
@@ -103,7 +146,7 @@ test('a snoozed item leaves its group and the count for a folded Reportées grou
       item({ number: 2, snoozedUntil: NOW + 3 * DAY }),
       item({ number: 3, status: 'in_progress', snoozedUntil: NOW + DAY })
     ]),
-    { bot: null, open: DEFAULT_OPEN, uncapped: [] }
+    chosen
   )
   assert.equal(view.headline, "1 carte t'attend")
   assert.deepEqual(

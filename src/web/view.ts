@@ -30,12 +30,24 @@ export const DEFAULT_OPEN: GroupKey[] = ['needs_you', 'updates', 'in_progress']
 export type GroupKey = GroupStatus | 'snoozed'
 
 export type Choices = {
+  /** The bot the list is narrowed to; never set with a group. */
   bot: string | null
+  /** The group, by id, whose members' items the list is narrowed to; never set with a bot. */
+  group: string | null
   open: GroupKey[]
   uncapped: GroupKey[]
 }
 
 export type BotChip = { name: string; avatar: string | null; needsYou: number; open: number; hasUnread: boolean }
+
+/** A group's tile: its members' faces, in the group's order, and what their items add up to. */
+export type GroupChip = {
+  id: string
+  name: string
+  members: { name: string; avatar: string | null }[]
+  needsYou: number
+  open: number
+}
 
 export type GroupView = {
   status: GroupKey
@@ -54,6 +66,9 @@ export type View = {
   unreadCount: number
   bots: BotChip[]
   bot: string | null
+  teams: GroupChip[]
+  /** The group the list is narrowed to, by id. */
+  team: string | null
   groups: GroupView[]
   empty: 'none' | 'filtered' | null
 }
@@ -75,12 +90,37 @@ function botChips(board: Board): BotChip[] {
     .sort((a, b) => b.needsYou - a.needsYou || a.name.localeCompare(b.name, language()))
 }
 
+const waitsOnYou = (items: readonly BotItem[], now: number) =>
+  items.filter((item) => item.status === 'needs_you' && !isSnoozed(item, now)).length
+
+/** The groups in the strip, in the sidebar's order: those whose members hold an open item. */
+function groupChips(board: Board): GroupChip[] {
+  return board.groups.flatMap((group) => {
+    const own = board.items.filter((item) => group.members.includes(item.bot))
+    if (!own.length) return []
+    return [
+      {
+        id: group.id,
+        name: group.name,
+        members: group.members.map((name) => ({ name, avatar: board.avatars[name] ?? null })),
+        needsYou: waitsOnYou(own, board.loadedAt),
+        open: own.length
+      }
+    ]
+  })
+}
+
 export function buildView(board: Board, chosen: Choices): View {
   const bots = botChips(board)
-  // a stored choice whose bot left the board falls back to all, instead of hiding everything
+  const teams = groupChips(board)
+  // a stored choice whose bot or group left the board falls back to all, instead of hiding everything
   const bot = chosen.bot !== null && bots.some((chip) => chip.name === chosen.bot) ? chosen.bot : null
+  const chosenTeam = bot === null ? teams.find((chip) => chip.id === chosen.group) : undefined
+  const team = chosenTeam?.id ?? null
   const now = board.loadedAt
-  const filtered = applyFilters(board.items, { bot })
+  const filtered = applyFilters(board.items, {
+    bots: bot !== null ? [bot] : chosenTeam ? chosenTeam.members.map((member) => member.name) : null
+  })
   const shown = filtered.filter((item) => !isSnoozed(item, now))
   const snoozed = filtered
     .filter((item) => isSnoozed(item, now))
@@ -108,13 +148,16 @@ export function buildView(board: Board, chosen: Choices): View {
     }
   })
   const strings = t()
+  const everyBot = `${strings.needYou(count)}${waitingBots > 1 ? strings.acrossBots(waitingBots) : ''}`
   return {
     headline:
       count === 0
         ? null
         : bot !== null
           ? strings.forBot(bot, strings.needYou(count))
-          : `${strings.needYou(count)}${waitingBots > 1 ? strings.acrossBots(waitingBots) : ''}`,
+          : chosenTeam
+            ? strings.forBot(chosenTeam.name, everyBot)
+            : everyBot,
     since:
       oldestAt === null
         ? null
@@ -124,6 +167,8 @@ export function buildView(board: Board, chosen: Choices): View {
     unreadCount,
     bots,
     bot,
+    teams,
+    team,
     groups,
     empty: groups.length ? null : board.items.length ? 'filtered' : 'none'
   }

@@ -26,6 +26,8 @@ export type BotItem = {
   chat: ItemChat | null
   /** Links attached to the item (such as `dispatch` worker links and their live state). */
   links: ItemLink[]
+  /** The bot group whose room the item was raised in, by id; null for one of the bot's own chats. */
+  groupId: string | null
   /** The first deadline the title, question or waits-on note names, or null. */
   deadline: Deadline | null
   /** The pull requests the bot linked to the item, as Orca last checked them. */
@@ -90,17 +92,24 @@ export type ItemDetail = {
   history: { at: number; who: 'owner' | 'bot'; text: string }[]
 }
 
+/** A bot group, as Orca's Bots sidebar lists it: its name and its members, by bot name, in order. */
+export type BotGroup = { id: string; name: string; members: string[] }
+
 export type Board = {
   items: BotItem[]
   /** Bots whose items could not be read, with why. */
   failures: { bot: string; reason: string }[]
   loadedAt: number
+  /** The bot groups on this computer, in the sidebar's order. */
+  groups: BotGroup[]
   /** Each bot's mascot as Orca draws it, a data URL keyed by bot name; a bot without one is left out. */
   avatars: Record<string, string>
   /** Items this panel set aside, which it can bring back; one set aside in Orca is only shown. */
   snoozedHere: number[]
   /** Chat state and unread flags keyed by normalized `orcaSessionId`, or null when `worktree ps` failed. */
   chats: Record<string, ChatActivity> | null
+  /** The paired Orca server each bot of another computer lives on, by bot name; this computer's bots are left out. */
+  servers?: Record<string, string>
 }
 
 declare module 'orca' {
@@ -108,14 +117,14 @@ declare module 'orca' {
     /** Every open item of every bot on this computer, read through the `orca` CLI. */
     'board.load': { output: Board }
     /** One item's full content, as `orca bot item show` gives it. */
-    'item.show': { input: { number: number }; output: ItemDetail }
-    /** Focuses the bot's chat directly, or falls back to opening its workspace. */
+    'item.show': { input: { number: number; bot?: string }; output: ItemDetail }
+    /** Focuses the bot's chat directly, or falls back to opening its workspace; a paired server's chat opens here. */
     'chat.open': { input: { chatId: string | null; bot?: string }; output: { opened: boolean; reason?: string } }
     /** Unfolds one item in every open panel: what a command or `orca plugin dev request` uses to show it. */
     'item.focus': { input: FocusRequest; output: { posted: boolean } }
     /** Sends the person's answers into the chat that owns the item, once the item still waits on them. */
     'item.answer': {
-      input: { number: number; answers: { question: string; reply: string }[] }
+      input: { number: number; answers: { question: string; reply: string }[]; bot?: string }
       output: { sent: boolean; reason?: string }
     }
     /** Sets an item aside until a time, or brings it back with null; kept in the plugin's own store. */

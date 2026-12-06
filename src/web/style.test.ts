@@ -26,8 +26,8 @@ test('defines subdued amber confirm-waiting badge for dark and light themes and 
     /\.chip\.confirm\s*\{\s*border-color:\s*var\(--confirm-border\);\s*background:\s*var\(--confirm-bg\);\s*color:\s*var\(--confirm-fg\);\s*\}/
   )
   assert.match(STYLES, /\.confirm-note\s*\{[^}]*background:\s*var\(--confirm-bg\);/)
-  // bot strip keeps spacing between tiles and anchors the blue unread dot cleanly on the avatar's bottom-right corner
-  assert.match(STYLES, /\.bots\s*\{[^}]*gap:\s*6px;/)
+  // bot strip keeps spacing between tiles (one line that scrolls sideways) and anchors the blue unread dot cleanly on the avatar's bottom-right corner
+  assert.match(STYLES, /\.bots\s*\{[^}]*gap:\s*4px;[^}]*overflow-x:\s*auto;/)
   assert.match(
     STYLES,
     /\.bot-avatar\s*\{\s*position:\s*relative;\s*display:\s*block;\s*width:\s*26px;\s*height:\s*26px;\s*\}/

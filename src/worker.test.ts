@@ -35,7 +35,11 @@ test('reads every bot, follows cursors, reads worktree ps once, and names a bot 
       return envelope({ items: [{ number: 1, status: 'needs_you', title: 'Un', createdAt: 1 }], nextCursor: 'c1' })
     return envelope({ items: [{ number: 2, status: 'done', title: 'Deux', createdAt: 2 }], nextCursor: null })
   }
-  const board = await loadBoard(runner, async (names) => ({ [names[0]]: 'data:image/svg+xml;base64,AA' }))
+  const board = await loadBoard(
+    runner,
+    async (names) => ({ [names[0]]: 'data:image/svg+xml;base64,AA' }),
+    async () => []
+  )
   assert.deepEqual(
     board.items.map((row) => [row.bot, row.number]),
     [['Cofounder', 1]]
@@ -151,6 +155,65 @@ test('openChat focuses the chat directly via bot chats open --focus, and falls b
   assert.deepEqual(opened, ['folder:main-home'])
 })
 
+test("ties an item raised in a group's room to that group, and names the group's members", async () => {
+  const runner = async (args: string[]) =>
+    args[1] === 'list'
+      ? envelope({
+          bots: [
+            { id: 'b1', name: 'Cofounder' },
+            { id: 'b2', name: 'Release Manager' }
+          ]
+        })
+      : envelope({
+          items: [
+            { number: 1, status: 'needs_you', title: 'Un', createdAt: 1, chat: { id: 'bot-group-member-1' } },
+            { number: 2, status: 'needs_you', title: 'Deux', createdAt: 2, chat: { id: 'home' } }
+          ]
+        })
+  const room = {
+    id: 'g1',
+    name: 'Dev Group',
+    memberIds: ['b2', 'gone', 'b1'],
+    workspaceId: 'w1',
+    sessionIds: ['bot-group-member-1']
+  }
+  const empty = { ...room, id: 'g2', memberIds: ['gone'], sessionIds: [] }
+  const board = await loadBoard(
+    runner,
+    async () => ({}),
+    async () => [room, empty]
+  )
+  assert.deepEqual(board.groups, [{ id: 'g1', name: 'Dev Group', members: ['Release Manager', 'Cofounder'] }])
+  assert.deepEqual(
+    board.items.filter((row) => row.bot === 'Cofounder').map((row) => [row.number, row.groupId]),
+    [
+      [1, 'g1'],
+      [2, null]
+    ]
+  )
+})
+
+test("a chat of a group's room opens the group's home, where Orca shows the room", async () => {
+  const opened: string[] = []
+  const room = { id: 'g1', name: 'Dev Group', memberIds: [], workspaceId: 'w1', sessionIds: ['bot-group-member-1'] }
+  const runner = async () => envelope({ agents: [] })
+  assert.deepEqual(
+    await openChat(runner, async (id) => void opened.push(id), 'bot-group-member-1', undefined, [room]),
+    {
+      opened: true
+    }
+  )
+  assert.deepEqual(opened, ['w1'])
+  // its home deleted, the chat opens where Orca still lists it
+  const listed = async () => envelope({ agents: [{ orcaSessionId: 'bot-group-member-1', worktreeId: 'w2' }] })
+  const refuseHome = async (id: string) => {
+    if (id === 'w1') throw new Error('workspace not found')
+    opened.push(id)
+  }
+  assert.deepEqual(await openChat(listed, refuseHome, 'bot-group-member-1', undefined, [room]), { opened: true })
+  assert.deepEqual(opened, ['w1', 'w2'])
+})
+
 test("opens the workspace that holds the item's chat, and says so when it is gone", async () => {
   const runner = async () =>
     envelope({ agents: [{ orcaSessionId: 'chat-1', worktreeId: 'folder:abc' }, { orcaSessionId: 'other' }] })
@@ -169,6 +232,7 @@ test("a snooze kept here holds until its date and wins over Orca's earlier one; 
   const board = {
     loadedAt: NOW,
     failures: [],
+    groups: [],
     avatars: {},
     snoozedHere: [],
     chats: null,
@@ -304,6 +368,7 @@ test('an answered card waits on its bot until the bot asks something else or mov
   const board = {
     loadedAt: NOW,
     failures: [],
+    groups: [],
     avatars: {},
     snoozedHere: [],
     chats: null,
@@ -422,7 +487,7 @@ test('on a Japanese machine the bot gets its answer in Japanese, and the status 
     assert.deepEqual(notificationOf([a]), { title: 'メインBotが回答を待っています', body: '1 方針確認' })
     assert.equal(notificationOf([a, b])?.title, '新しく2件の要対応があります')
     const answered = withAnswers(
-      { loadedAt: NOW, failures: [], avatars: {}, snoozedHere: [], chats: null, items: [a] },
+      { loadedAt: NOW, failures: [], avatars: {}, snoozedHere: [], chats: null, groups: [], items: [a] },
       { '1': { question: 'e1', at: NOW - 60_000 } }
     )
     assert.match(answered.items[0]!.waitsOn!, /に送信した回答をメインBotが確認するのを待っています$/)
@@ -436,6 +501,7 @@ test('waitingOnYou includes decision needs_you, decision-less needs_you, and con
     failures: [],
     avatars: {},
     snoozedHere: [],
+    groups: [],
     chats: {
       'c-done': { bot: 'メインBot', state: 'done', unread: false },
       'c-working': { bot: 'メインBot', state: 'working', unread: false }
@@ -452,4 +518,127 @@ test('waitingOnYou includes decision needs_you, decision-less needs_you, and con
     waitingOnYou(board, NOW).map((row) => row.number),
     [1, 5, 2]
   )
+})
+
+test("a paired server's bots are read on that server, this computer's bots here", async () => {
+  const calls: string[][] = []
+  const runner = async (args: string[]) => {
+    calls.push(args)
+    if (args[1] === 'list')
+      return envelope({
+        bots: [{ name: 'Local' }, { name: 'Reviewer', server: { name: 'build-mac', on: 'build-mac' } }],
+        unreachable: []
+      })
+    const bot = args[args.indexOf('--bot') + 1]
+    const remote = args.includes('--environment')
+    // as Orca answers: a server's bot is unknown to the other computer
+    if ((bot === 'Reviewer') !== remote) throw new Error(`No bot named ${bot}`)
+    return envelope({ items: [{ number: bot === 'Reviewer' ? 76 : 3, status: 'needs_you', title: 'T', createdAt: 1 }] })
+  }
+  const board = await loadBoard(
+    runner,
+    async () => ({}),
+    async () => []
+  )
+  assert.deepEqual(board.failures, [])
+  assert.deepEqual(
+    board.items.map((row) => [row.bot, row.number]),
+    [
+      ['Local', 3],
+      ['Reviewer', 76]
+    ]
+  )
+  assert.deepEqual(board.servers, { Reviewer: 'build-mac' })
+  const list = calls.find((args) => args.includes('Reviewer'))!
+  assert.deepEqual(list.slice(-3), ['--environment', 'build-mac', '--json'])
+  assert.ok(!calls.find((args) => args.includes('Local'))!.includes('--environment'))
+  assert.ok(!calls[0]!.includes('--environment'))
+})
+
+test('an item, a chat or a bot of the last read names the server to ask', async () => {
+  const { environmentOf } = await import('./worker')
+  const board = {
+    loadedAt: NOW,
+    failures: [],
+    avatars: {},
+    snoozedHere: [],
+    groups: [],
+    chats: null,
+    servers: { Reviewer: 'build-mac' },
+    items: [
+      item({ number: 76, bot: 'Reviewer', chatId: 'chat-mac' }),
+      item({ number: 3, bot: 'Local', chatId: 'chat-here' })
+    ]
+  }
+  assert.equal(environmentOf(board, { number: 76 }), 'build-mac')
+  assert.equal(environmentOf(board, { number: 3 }), null)
+  assert.equal(environmentOf(board, { chatId: 'chat-mac' }), 'build-mac')
+  assert.equal(environmentOf(board, { chatId: 'chat-here' }), null)
+  // the panel's bot name wins over a number two servers could share
+  assert.equal(environmentOf(board, { bot: 'Reviewer', number: 3 }), 'build-mac')
+  assert.equal(environmentOf(board, { number: 999 }), null)
+  assert.equal(environmentOf(null, { number: 76 }), null)
+})
+
+test("an item of a paired server's bot is shown and answered on that server", async () => {
+  const { answerItem, showItem } = await import('./worker')
+  const calls: string[][] = []
+  const runner = async (args: string[]) => {
+    calls.push(args)
+    if (args[0] === 'bot')
+      return envelope({
+        item: { number: 76, status: 'needs_you', title: 'T', owner: { name: 'Reviewer' }, question: { eventId: 'e7' } }
+      })
+    return envelope({ sent: true })
+  }
+  await showItem(runner, 76, 'build-mac')
+  assert.deepEqual(calls[0], ['bot', 'item', 'show', '76', '--environment', 'build-mac', '--json'])
+  calls.length = 0
+  assert.deepEqual(await answerItem(runner, 76, [{ question: 'Q', reply: 'Oui' }], null, 'build-mac'), {
+    sent: true,
+    question: 'e7'
+  })
+  assert.deepEqual(calls[0], ['bot', 'item', 'show', '76', '--environment', 'build-mac', '--json'])
+  const send = calls.find((args) => args[0] === 'orchestration')!
+  assert.equal(send[send.indexOf('--to') + 1], 'bot:Reviewer')
+  assert.deepEqual(send.slice(-3), ['--environment', 'build-mac', '--json'])
+  // this computer's bot: no --environment, as before
+  calls.length = 0
+  await answerItem(runner, 76, [{ question: 'Q', reply: 'Oui' }])
+  assert.ok(calls.every((args) => !args.includes('--environment')))
+})
+
+test("a paired server's chat is found on that server and opened here, a Git worktree by this Orca's id for it", async () => {
+  const calls: string[][] = []
+  const runner = async (args: string[]) => {
+    calls.push(args)
+    return envelope({
+      agents: [
+        { orcaSessionId: 'bot-chat', worktreeId: 'folder:4034f436' },
+        { orcaSessionId: 'worker-chat', worktreeId: 'repo-1::/Users/alice/projects/demo-app' }
+      ]
+    })
+  }
+  const opened: string[] = []
+  const open = async (id: string) => void opened.push(id)
+  const list = async () => [
+    {
+      id: 'identity:local|repo-9::/Users/alice/projects/demo-app',
+      path: '/Users/alice/projects/demo-app',
+      hostId: 'local'
+    },
+    {
+      id: 'identity:runtime:470a|repo-1::/Users/alice/projects/demo-app',
+      path: '/Users/alice/projects/demo-app',
+      hostId: 'runtime:470a'
+    }
+  ]
+  assert.deepEqual(await openChat(runner, open, 'bot-chat', undefined, [], 'build-mac', list), { opened: true })
+  assert.deepEqual(calls[0], ['agent', 'list', '--environment', 'build-mac', '--json'])
+  assert.deepEqual(await openChat(runner, open, 'worker-chat', undefined, [], 'build-mac', list), { opened: true })
+  assert.deepEqual(opened, ['folder:4034f436', 'identity:runtime:470a|repo-1::/Users/alice/projects/demo-app'])
+  // a worktree this Orca does not list is tried by the server's own id
+  opened.length = 0
+  await openChat(runner, open, 'worker-chat', undefined, [], 'build-mac', async () => [])
+  assert.deepEqual(opened, ['repo-1::/Users/alice/projects/demo-app'])
 })

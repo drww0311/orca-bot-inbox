@@ -33,6 +33,7 @@ export function item(fields: Partial<BotItem> & Pick<BotItem, 'number'>): BotIte
     chatId,
     chat: fields.chat ?? (chatId ? { id: chatId, kind: 'chat', title: null } : null),
     links: [],
+    groupId: null,
     prs: [],
     snoozedUntil: null,
     questionId: null,
