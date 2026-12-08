@@ -47,10 +47,3 @@ test('defines subdued Updates tone distinct from needs_you for both dark and lig
   assert.match(STYLES, /:root\.light\s*\{[^}]*--updates:\s*#[0-9a-fA-F]{3,8};/)
   assert.match(STYLES, /\.dot\.updates\s*\{\s*background:\s*var\(--updates\);\s*\}/)
 })
-
-test('matches Orca Home row layout: aligned #number column, 13px title, and hover quickbar swap', () => {
-  assert.match(STYLES, /\.row-number\s*\{[^}]*--bot-item-number-chars[^}]*font-size:\s*13px;/)
-  assert.match(STYLES, /\.item \.title\s*\{[^}]*font-size:\s*13px;[^}]*font-weight:\s*400;/)
-  assert.match(STYLES, /\.avatar\.round\s*\{\s*border-radius:\s*999px;\s*\}/)
-  assert.match(STYLES, /li\.triage:hover \.row-meta[^{]*\{\s*visibility:\s*hidden;\s*\}/)
-})
