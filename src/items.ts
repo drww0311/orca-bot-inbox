@@ -203,6 +203,7 @@ type RawItem = {
   number?: unknown
   status?: unknown
   title?: unknown
+  owner?: { botId?: unknown } | null
   createdAt?: unknown
   question?: { eventId?: unknown; text?: unknown; gist?: unknown; decisions?: unknown } | null
   wait?: { text?: unknown } | null
@@ -378,8 +379,10 @@ export function toBotItem(bot: string, raw: RawItem, now = Date.now()): BotItem 
   const waitsOn = status === 'waiting' ? text(raw.wait?.text) : null
   const createdAt = typeof raw.createdAt === 'number' ? raw.createdAt : now
   const chat = itemChatOf(raw.chat)
+  const ownerBotId = text(raw.owner?.botId)
   return {
     bot,
+    ...(ownerBotId ? { botId: ownerBotId } : {}),
     number: raw.number,
     status: status as ItemStatus,
     title,

@@ -4,6 +4,8 @@ export type ItemStatus = 'needs_you' | 'in_progress' | 'waiting' | 'planned'
 /** One open item of one bot, reduced to what the item itself already shows. */
 export type BotItem = {
   bot: string
+  /** The owning bot's id, used to open this item in Orca's native Home tab via deep link. */
+  botId?: string | null
   number: number
   status: ItemStatus
   title: string
@@ -110,12 +112,19 @@ export type Board = {
   chats: Record<string, ChatActivity> | null
   /** The paired Orca server each bot of another computer lives on, by bot name; this computer's bots are left out. */
   servers?: Record<string, string>
+  /** Each bot's id keyed by bot name, for opening an item in Orca's native Home tab. */
+  botIds?: Record<string, string>
 }
 
 declare module 'orca' {
   interface PluginRequests {
     /** Every open item of every bot on this computer, read through the `orca` CLI. */
     'board.load': { output: Board }
+    /** Opens an item directly in Orca's native Home detail pane via `orca://bot/<botId>?botItem=<number>`. */
+    'item.open': {
+      input: { number: number; botId?: string | null; bot?: string }
+      output: { opened: boolean; reason?: string }
+    }
     /** One item's full content, as `orca bot item show` gives it. */
     'item.show': { input: { number: number; bot?: string }; output: ItemDetail }
     /** Focuses the bot's chat directly, or falls back to opening its workspace; a paired server's chat opens here. */

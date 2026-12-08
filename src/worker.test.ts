@@ -642,3 +642,40 @@ test("a paired server's chat is found on that server and opened here, a Git work
   await openChat(runner, open, 'worker-chat', undefined, [], 'build-mac', async () => [])
   assert.deepEqual(opened, ['repo-1::/Users/alice/projects/demo-app'])
 })
+
+test('loadBoard attaches bot ids and openItemInHome opens the native Home item deep link', async () => {
+  const { openItemInHome } = await import('./worker')
+  const runner = async (args: string[]) => {
+    if (args[0] === 'bot' && args[1] === 'list')
+      return envelope({ bots: [{ id: 'bot-uuid-1', name: 'MainBot' }], unreachable: [] })
+    if (args[0] === 'worktree') return envelope({ worktrees: [] })
+    return envelope({
+      items: [{ number: 93, status: 'needs_you', title: 'Check', createdAt: NOW - DAY }]
+    })
+  }
+  const board = await loadBoard(
+    runner,
+    async () => ({}),
+    async () => []
+  )
+  assert.equal(board.items[0]!.botId, 'bot-uuid-1')
+  assert.deepEqual(board.botIds, { MainBot: 'bot-uuid-1' })
+
+  const urls: string[] = []
+  const opened = await openItemInHome(board, { number: 93, bot: 'MainBot' }, async (url) => {
+    urls.push(url)
+    return { opened: true }
+  })
+  assert.deepEqual(opened, { opened: true })
+  assert.deepEqual(urls, ['orca://bot/bot-uuid-1?botItem=93'])
+
+  const explicit = await openItemInHome(null, { number: 12, botId: 'bot-direct' }, async (url) => {
+    urls.push(url)
+    return { opened: true }
+  })
+  assert.deepEqual(explicit, { opened: true })
+  assert.equal(urls[1], 'orca://bot/bot-direct?botItem=12')
+
+  const missing = await openItemInHome(null, { number: 12, bot: 'Unknown' }, async () => ({ opened: true }))
+  assert.equal(missing.opened, false)
+})

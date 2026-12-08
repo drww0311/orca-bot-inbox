@@ -5,6 +5,7 @@ import { whenLabel } from '../items'
 import { t } from '../i18n'
 import type { Board, BotItem, FocusRequest, ItemDetail, LinkedPr } from '../protocol'
 import { plainText } from '../detail'
+import { createItemOpener, DEFAULT_ITEM_OPEN_MODE, type ItemOpenTarget } from './item-opener'
 import { parseInline, parseMarkdown, type Inline } from './markdown'
 import {
   askOf,
@@ -934,6 +935,7 @@ function Row({
   confirmWaiting,
   unread,
   expanded,
+  inlineMode,
   detail,
   openNote,
   folds,
@@ -941,7 +943,7 @@ function Row({
   quick,
   answers,
   selected,
-  onToggle,
+  onOpen,
   onOpenChat,
   onSnooze,
   onQuick,
@@ -957,6 +959,7 @@ function Row({
   confirmWaiting: boolean
   unread: boolean
   expanded: boolean
+  inlineMode: boolean
   detail: DetailState | undefined
   openNote: string | null
   folds: { open: FocusRequest['open']; seq: number } | null
@@ -964,7 +967,7 @@ function Row({
   quick: QuickState | undefined
   answers: Answer[] | undefined
   selected: boolean
-  onToggle: () => void
+  onOpen: () => void
   onOpenChat: () => void
   onSnooze: (until: number | null) => void
   onQuick: () => void
@@ -986,9 +989,9 @@ function Row({
     <button
       class="item"
       data-number=${item.number}
-      aria-expanded=${expanded}
+      aria-expanded=${inlineMode ? expanded : undefined}
       title=${`${item.number} ${item.title}${ask ? `\n${ask}` : ''}`}
-      onClick=${onToggle}
+      onClick=${onOpen}
     >
       <${Avatar} name=${item.bot} src=${avatar} size=${28} />
       <span class="text">
@@ -1040,6 +1043,7 @@ function Row({
         })()}
       </span>
     </button>
+    ${!expanded && openNote ? html`<p class="note error" role="status" style="margin:2px 6px 6px 44px">${openNote}</p>` : null}
     ${
       expanded
         ? html`<div class="cardbar">
@@ -1146,10 +1150,11 @@ type RowActions = {
   onUndo: (item: BotItem) => void
   selected: number | null
   expanded: number | null
+  inlineMode: boolean
   details: Record<number, DetailState>
   openNote: { number: number; text: string } | null
   foldsOpen: { number: number; open: FocusRequest['open']; seq: number } | null
-  onToggle: (item: BotItem) => void
+  onOpen: (item: BotItem) => void
   onOpenChat: (item: BotItem) => void
   onSnooze: (item: BotItem, until: number | null) => void
 }
@@ -1191,6 +1196,7 @@ function Group({
                     confirmWaiting=${isConfirmWaiting(item, board.loadedAt, board.chats)}
                     unread=${isItemUnread(item, board.loadedAt, board.chats)}
                     expanded=${actions.expanded === item.number}
+                    inlineMode=${actions.inlineMode}
                     detail=${actions.details[item.number]}
                     openNote=${actions.openNote?.number === item.number ? actions.openNote.text : null}
                     folds=${actions.foldsOpen?.number === item.number ? actions.foldsOpen : null}
@@ -1198,7 +1204,7 @@ function Group({
                     quick=${actions.quick(item)}
                     answers=${actions.answers(item)}
                     selected=${actions.selected === item.number}
-                    onToggle=${() => actions.onToggle(item)}
+                    onOpen=${() => actions.onOpen(item)}
                     onOpenChat=${() => actions.onOpenChat(item)}
                     onSnooze=${(until: number | null) => actions.onSnooze(item, until)}
                     onQuick=${() => actions.onQuick(item)}
@@ -1327,7 +1333,7 @@ export function App() {
     }
   }
 
-  async function toggleItem(item: BotItem): Promise<void> {
+  async function toggleItem(item: ItemOpenTarget): Promise<void> {
     if (expanded === item.number) return setExpanded(null)
     setExpanded(item.number)
     setOpenNote(null)
@@ -1341,6 +1347,25 @@ export function App() {
       setDetails((all) => ({ ...all, [item.number]: { status: 'failed', reason } }))
     }
   }
+
+  async function openNativeHome(item: ItemOpenTarget): Promise<void> {
+    setOpenNote(null)
+    try {
+      const answer = await orca.plugin.request('item.open', {
+        number: item.number,
+        botId: item.botId,
+        bot: item.bot
+      })
+      setOpenNote(answer.opened ? null : { number: item.number, text: answer.reason ?? t().panel.itemNotOpened })
+    } catch (failure) {
+      setOpenNote({ number: item.number, text: failure instanceof Error ? failure.message : String(failure) })
+    }
+  }
+
+  const itemOpener = createItemOpener(DEFAULT_ITEM_OPEN_MODE, {
+    openNativeHome,
+    toggleInlineDetail: toggleItem
+  })
 
   async function openChat(item: BotItem): Promise<void> {
     if (!item.chatId && !item.bot) return
@@ -1456,7 +1481,7 @@ export function App() {
       else if (!item) return
       else if (key === 'Enter' && !event.repeat && picked === item.number && open !== item.number && item.quickReply)
         quickAnswer(item)
-      else if (key === 'ArrowRight' && open !== item.number) void toggleItem(item)
+      else if (key === 'ArrowRight' && open !== item.number) void itemOpener.openItem(item)
       else if ((key === 'ArrowLeft' || key === 'Escape') && open === item.number) void toggleItem(item)
       else if (
         key === 'r' &&
@@ -1579,6 +1604,7 @@ export function App() {
                 showBot=${view.bot === null}
                 actions=${{
                   expanded,
+                  inlineMode: itemOpener.mode === 'inline',
                   details,
                   openNote,
                   foldsOpen,
@@ -1587,7 +1613,7 @@ export function App() {
                   onQuick: quickAnswer,
                   onUndo: undoQuick,
                   selected,
-                  onToggle: toggleItem,
+                  onOpen: (item: BotItem) => void itemOpener.openItem(item),
                   onOpenChat: openChat,
                   onSnooze: snooze
                 }}

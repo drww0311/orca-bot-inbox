@@ -227,6 +227,7 @@ const en = {
     quickSent: (reply: string, bot: string, number: number, group: string) =>
       `"${reply}" sent to ${bot}. Item ${number} moves to ${group}.`,
     chatNotOpened: 'The chat could not be opened',
+    itemNotOpened: 'Could not open this item in Home',
     refresh: 'Refresh',
     readFailed: 'The items could not be read.',
     reading: 'Reading the items…',
@@ -430,6 +431,7 @@ const fr: Strings = {
     snoozeTomorrow: 'Reporter à demain, 9 h',
     quickSent: (reply, bot, number, group) => `« ${reply} » envoyé à ${bot}. La carte ${number} passe ${group}.`,
     chatNotOpened: "Le chat n'a pas pu être ouvert",
+    itemNotOpened: "La carte n'a pas pu être ouverte dans Accueil",
     refresh: 'Rafraîchir',
     readFailed: "Les cartes n'ont pas pu être lues.",
     reading: 'Lecture des cartes…',
@@ -627,6 +629,7 @@ ${needsYou ? `要対応 ${needsYou}件、` : ''}オープン ${open}件`,
     quickSent: (reply, bot, number, group) =>
       `${bot}に「${reply}」を送信しました。項目 ${number} は「${group}」へ移動します。`,
     chatNotOpened: 'チャットを開けませんでした',
+    itemNotOpened: 'ホームタブでこの項目を開けませんでした',
     refresh: '更新',
     readFailed: '項目を読み取れませんでした。',
     reading: '項目を読み込んでいます…',
