@@ -116,10 +116,17 @@ export type Board = {
   botIds?: Record<string, string>
 }
 
+/** Payload for `board.changed`: omits `avatars` when unchanged so icons are not re-sent every update. */
+export type BoardUpdate = Omit<Board, 'avatars'> & {
+  avatars?: Record<string, string>
+}
+
 declare module 'orca' {
   interface PluginRequests {
     /** Every open item of every bot on this computer, read through the `orca` CLI. */
-    'board.load': { output: Board }
+    'board.load': { input: { force?: boolean }; output: Board }
+    /** Reports whether an open panel is currently visible, so the worker can slow down polling when closed. */
+    'panel.visibility': { input: { visible: boolean }; output: { ok: true } }
     /** Opens an item directly in Orca's native Home detail pane via `orca://bot/<botId>?botItem=<number>`. */
     'item.open': {
       input: { number: number; botId?: string | null; bot?: string }
@@ -131,17 +138,12 @@ declare module 'orca' {
     'chat.open': { input: { chatId: string | null; bot?: string }; output: { opened: boolean; reason?: string } }
     /** Unfolds one item in every open panel: what a command or `orca plugin dev request` uses to show it. */
     'item.focus': { input: FocusRequest; output: { posted: boolean } }
-    /** Sends the person's answers into the chat that owns the item, once the item still waits on them. */
-    'item.answer': {
-      input: { number: number; answers: { question: string; reply: string }[]; bot?: string }
-      output: { sent: boolean; reason?: string }
-    }
     /** Sets an item aside until a time, or brings it back with null; kept in the plugin's own store. */
     'item.snooze': { input: { number: number; until: number | null }; output: Board }
   }
   interface PluginPanelEvents {
     'item.focus': FocusRequest
     /** What the bots show changed since the panel last heard. */
-    'board.changed': Board
+    'board.changed': BoardUpdate
   }
 }

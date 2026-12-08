@@ -393,3 +393,14 @@ test('i18n exposes Updates group, confirm-waiting badge, stopped note, and unrea
     assert.match(t().panel.botTitle('Main', 1, 2, true), /non lu/)
   })
 })
+
+test('mergeBoardUpdate preserves previous avatars when omitted and replaces them when sent', async () => {
+  const { mergeBoardUpdate } = await import('./view')
+  const prev = board([item({ number: 1 })], { Cofounder: 'data:image/svg+xml;base64,OLD' })
+  const withoutAvatars = { ...board([item({ number: 2 })]) }
+  delete (withoutAvatars as { avatars?: Record<string, string> }).avatars
+  assert.deepEqual(mergeBoardUpdate(prev, withoutAvatars).avatars, prev.avatars)
+  assert.deepEqual(mergeBoardUpdate(null, withoutAvatars).avatars, {})
+  const withNew = board([item({ number: 2 })], { Cofounder: 'data:image/svg+xml;base64,NEW' })
+  assert.deepEqual(mergeBoardUpdate(prev, withNew).avatars, withNew.avatars)
+})
