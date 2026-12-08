@@ -7,6 +7,7 @@ import { toItemDetail } from './detail.ts'
 import { resolveLanguage, setLanguage, t } from './i18n.ts'
 import type { Board, BotGroup, BotItem, ChatActivity, ItemDetail } from './protocol.ts'
 import { botAvatars } from './server/avatars.ts'
+import { botItemDeepLink, openDeepLink } from './server/deep-link.ts'
 import { run } from './server/exec.ts'
 import { storedGroups, type StoredGroup } from './server/groups.ts'
 import { orcaCommand } from './server/orca-cli.ts'
@@ -40,7 +41,7 @@ export type Environment = string | null
 export const onServer = (args: string[], environment: Environment): string[] =>
   environment ? [...args, '--environment', environment] : args
 
-type BotRef = { id: string; name: string; environment: Environment }
+type BotRef = { id: string; rawId: string | null; name: string; environment: Environment }
 
 /**
  * Every bot `orca bot list` names, with its id and the server it lives on: groups name their
@@ -58,6 +59,7 @@ async function botRefs(runner: Runner): Promise<BotRef[]> {
       ? [
           {
             id: typeof bot.id === 'string' ? bot.id : bot.name,
+            rawId: typeof bot.id === 'string' && bot.id.trim() ? bot.id.trim() : null,
             name: bot.name,
             environment: typeof bot.server?.on === 'string' && bot.server.on ? bot.server.on : null
           }
@@ -181,15 +183,19 @@ export async function loadBoard(
   const byId = new Map(bots.map((bot) => [bot.id, bot.name] as const))
   const names = bots.map((bot) => bot.name)
   const servers: Record<string, string> = {}
-  for (const bot of bots) if (bot.environment) servers[bot.name] = bot.environment
+  const botIds: Record<string, string> = {}
+  for (const bot of bots) {
+    if (bot.environment) servers[bot.name] = bot.environment
+    if (bot.rawId) botIds[bot.name] = bot.rawId
+  }
   const items: BotItem[] = []
   const failures: Board['failures'] = []
   for (let at = 0; at < bots.length; at += PARALLEL) {
     await Promise.all(
-      bots.slice(at, at + PARALLEL).map(({ name: bot, environment }) =>
+      bots.slice(at, at + PARALLEL).map(({ name: bot, rawId, environment }) =>
         openItems(runner, bot, environment).then(
           (found) => {
-            items.push(...found.items)
+            items.push(...found.items.map((item) => (!item.botId && rawId ? { ...item, botId: rawId } : item)))
             if (found.cut) failures.push({ bot, reason: t().cutAt(PAGE * MAX_PAGES) })
           },
           (error: unknown) =>
@@ -208,7 +214,8 @@ export async function loadBoard(
     avatars: await avatars(names).catch(() => ({})),
     snoozedHere: [],
     chats,
-    servers
+    servers,
+    ...(Object.keys(botIds).length ? { botIds } : {})
   }
 }
 
@@ -231,6 +238,27 @@ export function environmentOf(
 
 export async function showItem(runner: Runner, number: number, environment: Environment = null): Promise<ItemDetail> {
   return toItemDetail(await cli(runner, onServer(['bot', 'item', 'show', String(number)], environment)))
+}
+
+/**
+ * Resolves the owning bot id for an item and opens Orca's native Home detail pane via
+ * `orca://bot/<botId>?botItem=<number>`.
+ */
+export async function openItemInHome(
+  board: Board | null,
+  key: { number: number; botId?: string | null; bot?: string },
+  openUrl: (url: string) => Promise<{ opened: boolean; reason?: string }> = (url) => openDeepLink(url)
+): Promise<{ opened: boolean; reason?: string }> {
+  const listed = board?.items.find((entry) => entry.number === key.number && (!key.bot || entry.bot === key.bot))
+  const botName = key.bot ?? listed?.bot
+  const botId =
+    (typeof key.botId === 'string' && key.botId.trim() ? key.botId.trim() : null) ??
+    listed?.botId ??
+    (botName ? (board?.botIds?.[botName] ?? null) : null)
+  if (!botId) return { opened: false, reason: t().panel.itemNotOpened }
+  const url = botItemDeepLink(botId, key.number)
+  if (!url) return { opened: false, reason: t().panel.itemNotOpened }
+  return openUrl(url)
 }
 
 /** One question of the item and the reply the person chose or wrote for it. */
@@ -632,6 +660,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     return latestRead ? publish(latestRead) : read()
   })
   orca.panels.handle('item.show', async ({ number, bot }) => showItem(orcaCli, number, await where({ bot, number })))
+  orca.panels.handle('item.open', async ({ number, botId, bot }) => {
+    const board = latestRead ?? (await read().catch(() => null))
+    const result = await openItemInHome(board, { number, botId, bot })
+    if (result.opened) setTimeout(() => void read().catch(log), SETTLE_MS)
+    return result
+  })
   orca.panels.handle('chat.open', async ({ chatId, bot }) => {
     const result = await openChat(
       orcaCli,

@@ -1,10 +1,12 @@
 // The panel: a header that says what waits on you, a strip of bot tiles to filter by, then the
-// items grouped by status. A press unfolds an item; its bot's chat is one more press away.
+// items grouped by status in Orca's native Home style. Activating a row delegates to `itemOpener`
+// (defaulting to Orca's native Home item detail via deep link).
 import { html, useEffect, useMemo, useRef, useState } from '../vendor/preact.mjs'
 import { whenLabel } from '../items'
 import { t } from '../i18n'
 import type { Board, BotItem, FocusRequest, ItemDetail, LinkedPr } from '../protocol'
 import { plainText } from '../detail'
+import { createItemOpener, DEFAULT_ITEM_OPEN_MODE, type ItemOpenTarget } from './item-opener'
 import { parseInline, parseMarkdown, type Inline } from './markdown'
 import {
   askOf,
@@ -109,40 +111,75 @@ function Icon({ name, size = 14, spin = false }: { name: keyof typeof PATHS; siz
   </svg>`
 }
 
-/** Linear-style status rings: needs you is a filled amber dot, updates a quiet hollow ring, in progress half full, waiting a quarter, planned dashed. */
+/** Orca Home status glyphs (10 px box, 2 px stroke): needs_you dot, updates hollow ring, in_progress right-half yellow, waiting bottom-half grey, planned dashed, snoozed clock. */
 function StatusRing({ status }: { status: GroupKey }) {
   if (status === 'snoozed')
-    return html`<svg class="icon" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-      <circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--waiting)" stroke-width="1.5" />
-      <path d="M7 4.2V7l1.9 1.2" fill="none" stroke="var(--waiting)" stroke-width="1.3" stroke-linecap="round" />
+    return html`<svg class="icon" width="11" height="11" viewBox="0 0 14 14" aria-hidden="true">
+      <circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--waiting)" stroke-width="1.6" />
+      <path d="M7 4V7l2 1.2" fill="none" stroke="var(--waiting)" stroke-width="1.4" stroke-linecap="round" />
     </svg>`
-  const color = {
-    needs_you: 'var(--needs)',
-    updates: 'var(--updates)',
-    in_progress: 'var(--progress)',
-    waiting: 'var(--waiting)',
-    planned: 'var(--waiting)'
-  }[status]
-  return html`<svg class="icon" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-    <circle
-      cx="7"
-      cy="7"
-      r="5.5"
+  if (status === 'needs_you')
+    return html`<svg class="icon" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+      <circle cx="5" cy="5" r="4.5" fill="var(--needs)" />
+    </svg>`
+  if (status === 'in_progress')
+    return html`<svg
+      class="icon"
+      width="10"
+      height="10"
+      viewBox="0 0 24 24"
       fill="none"
-      stroke=${color}
-      stroke-width="1.5"
-      stroke-dasharray=${status === 'planned' ? '2 1.6' : 'none'}
-    />
-    ${status === 'needs_you' ? html`<circle cx="7" cy="7" r="2.6" fill=${color} />` : null}
-    ${status === 'in_progress' ? html`<path d="M7 3.5 A3.5 3.5 0 0 1 7 10.5 Z" fill=${color} />` : null}
-    ${status === 'waiting' ? html`<path d="M7 7 L7 3.5 A3.5 3.5 0 0 1 10.5 7 Z" fill=${color} />` : null}
+      stroke="var(--progress)"
+      stroke-width="4.4"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9.5" />
+      <path d="M12 4.6a7.4 7.4 0 0 1 0 14.8z" fill="var(--progress)" stroke="none" />
+    </svg>`
+  if (status === 'waiting')
+    return html`<svg
+      class="icon"
+      width="10"
+      height="10"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="var(--waiting)"
+      stroke-width="4.4"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="9.5" />
+      <path d="M4.6 12a7.4 7.4 0 0 0 14.8 0z" fill="var(--waiting)" stroke="none" />
+    </svg>`
+  const color = status === 'updates' ? 'var(--updates)' : 'var(--waiting)'
+  return html`<svg
+    class="icon"
+    width="10"
+    height="10"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke=${color}
+    stroke-width="4.4"
+    aria-hidden="true"
+  >
+    <circle cx="12" cy="12" r="9.5" stroke-dasharray=${status === 'planned' ? '5 4' : 'none'} />
   </svg>`
 }
 
-function Avatar({ name, src, size }: { name: string; src: string | null; size: number }) {
+function Avatar({
+  name,
+  src,
+  size,
+  round = false
+}: {
+  name: string
+  src: string | null
+  size: number
+  round?: boolean
+}) {
+  const cls = round ? 'avatar round' : 'avatar'
   if (src)
     return html`<img
-      class="avatar"
+      class=${cls}
       src=${src}
       alt=""
       width=${size}
@@ -155,7 +192,7 @@ function Avatar({ name, src, size }: { name: string; src: string | null; size: n
     .join('')
     .slice(0, 2)
     .toUpperCase()
-  return html`<span class="avatar fallback" style=${`width:${size}px;height:${size}px`} aria-hidden="true"
+  return html`<span class=${`${cls} fallback`} style=${`width:${size}px;height:${size}px`} aria-hidden="true"
     >${initials}</span
   >`
 }
@@ -927,6 +964,7 @@ function Detail({
 
 function Row({
   item,
+  groupStatus,
   room,
   avatar,
   now,
@@ -934,6 +972,7 @@ function Row({
   confirmWaiting,
   unread,
   expanded,
+  inlineMode,
   detail,
   openNote,
   folds,
@@ -941,7 +980,7 @@ function Row({
   quick,
   answers,
   selected,
-  onToggle,
+  onOpen,
   onOpenChat,
   onSnooze,
   onQuick,
@@ -949,6 +988,7 @@ function Row({
   onUndo
 }: {
   item: BotItem
+  groupStatus: GroupKey
   /** The group whose room the item was raised in, by name. */
   room: string | null
   avatar: string | null
@@ -957,6 +997,7 @@ function Row({
   confirmWaiting: boolean
   unread: boolean
   expanded: boolean
+  inlineMode: boolean
   detail: DetailState | undefined
   openNote: string | null
   folds: { open: FocusRequest['open']; seq: number } | null
@@ -964,21 +1005,47 @@ function Row({
   quick: QuickState | undefined
   answers: Answer[] | undefined
   selected: boolean
-  onToggle: () => void
+  onOpen: () => void
   onOpenChat: () => void
   onSnooze: (until: number | null) => void
   onQuick: () => void
   onAnswer: (answers: Answer[]) => void
   onUndo: () => void
 }) {
-  // what waits on you (including confirm-waiting) gets a bar under the row, shown on hover or keyboard focus
+  // what waits on you (including confirm-waiting) gets hover triage actions (check for single-question recommended reply, clock for snooze)
   const triage = !expanded && (item.status === 'needs_you' || confirmWaiting) && !isSnoozed(item, now)
   const ask = askOf(item)
   // the pull request that most needs a look stands for all of them on the row
   const lead = [...item.prs].sort((a, b) => prSummary(a).rank - prSummary(b).rank)[0]
   const leadSummary = lead ? prSummary(lead) : null
   const strings = t().panel
-  const by = showBot ? (room ? strings.inGroup(item.bot, room) : item.bot) : room
+  const by = room ? (showBot ? strings.inGroup(item.bot, room) : room) : null
+  const prChip =
+    lead && leadSummary && !expanded
+      ? {
+          tone: leadSummary.tone,
+          text: `PR ${leadSummary.label}${item.prs.length > 1 ? ` +${item.prs.length - 1}` : ''}`
+        }
+      : null
+  const dueChip = item.deadline ? { tone: item.deadline.overdue ? 'overdue' : '', text: item.deadline.label } : null
+  const chipTitle = [
+    dueChip?.text,
+    ...item.prs.map((pr) => strings.prOf(`${pr.repo}#${pr.number}`, prSummary(pr).label))
+  ]
+    .filter(Boolean)
+    .join('\n')
+  const badge = (() => {
+    if (isSnoozed(item, now))
+      return expanded ? null : html`<span class="chip">${strings.snoozedUntil(dayLabel(item.snoozedUntil!))}</span>`
+    if (confirmWaiting) {
+      const confirmTitle = [strings.confirmWaitingNote, chipTitle].filter(Boolean).join('\n')
+      return html`<span class="chip confirm" title=${confirmTitle}>${strings.confirmWaiting}</span>`
+    }
+    const chip = dueChip?.tone === 'overdue' ? dueChip : prChip?.tone === 'danger' ? prChip : (dueChip ?? prChip)
+    return chip ? html`<span class=${`chip ${chip.tone}`.trim()} title=${chipTitle}>${chip.text}</span>` : null
+  })()
+  const showSub = !expanded && Boolean(by || ask || badge)
+  const rowTooltip = [`#${item.number} ${item.title}`, showBot ? item.bot : null, ask].filter(Boolean).join('\n')
   return html`<li
     id=${`item-${item.number}`}
     class=${[expanded ? 'expanded' : triage ? 'triage' : '', selected ? 'selected' : ''].join(' ').trim()}
@@ -986,60 +1053,52 @@ function Row({
     <button
       class="item"
       data-number=${item.number}
-      aria-expanded=${expanded}
-      title=${`${item.number} ${item.title}${ask ? `\n${ask}` : ''}`}
-      onClick=${onToggle}
+      aria-expanded=${inlineMode ? expanded : undefined}
+      title=${rowTooltip}
+      onClick=${onOpen}
     >
-      <${Avatar} name=${item.bot} src=${avatar} size=${28} />
-      <span class="text">
-        <span class=${`title ${expanded ? '' : 'clamp1'}`}
-          >${unread ? html`<span class="fresh" title=${strings.unreadChat}><span class="visually-hidden">${strings.unreadPrefix}</span></span>` : null}<span
-            class="number tabular"
-            >${item.number}</span
-          >${item.title}</span
-        >
-        ${
-          !expanded && (by || ask)
-            ? html`<span class="ask clamp1"
-                >${by ? html`<span class="by">${by}</span>` : null}${by && ask ? ' · ' : ''}${ask ?? ''}</span
-              >`
-            : null
-        }
-      </span>
-      <span class="side">
-        <span class="age tabular">${whenLabel(item.createdAt, now)}</span>
-        ${(() => {
-          // one chip under the age, so a row is never taller than its two lines of text: the one that
-          // most needs a look wins, and both stay in its tooltip and in the unfolded card
-          const prChip =
-            lead && leadSummary && !expanded
-              ? {
-                  tone: leadSummary.tone,
-                  text: `PR ${leadSummary.label}${item.prs.length > 1 ? ` +${item.prs.length - 1}` : ''}`
-                }
+      <span class="row-status"><${StatusRing} status=${groupStatus} /></span>
+      ${
+        showBot
+          ? html`<span class="row-face" title=${item.bot}
+              ><${Avatar} name=${item.bot} src=${avatar} size=${16} round=${true}
+            /></span>`
+          : null
+      }
+      <span class="row-body">
+        <span class="row-number tabular">#${item.number}</span>
+        <span class="text">
+          <span class="row-head">
+            <span class=${`title ${expanded ? '' : 'clamp1'}`}>${item.title}</span>
+            <span class="row-meta">
+              ${
+                unread
+                  ? html`<span class="fresh" title=${strings.unreadChat}
+                      ><span class="visually-hidden">${strings.unreadPrefix}</span></span
+                    >`
+                  : null
+              }
+              <span class="age tabular">${whenLabel(item.createdAt, now)}</span>
+            </span>
+          </span>
+          ${
+            showSub
+              ? html`<span class="row-sub">
+                  ${
+                    by || ask
+                      ? html`<span class="ask clamp1"
+                          >${by ? html`<span class="by">${by}</span>` : null}${by && ask ? ' · ' : ''}${ask ?? ''}</span
+                        >`
+                      : null
+                  }
+                  ${badge}
+                </span>`
               : null
-          const dueChip = item.deadline
-            ? { tone: item.deadline.overdue ? 'overdue' : '', text: item.deadline.label }
-            : null
-          const title = [
-            dueChip?.text,
-            ...item.prs.map((pr) => strings.prOf(`${pr.repo}#${pr.number}`, prSummary(pr).label))
-          ]
-            .filter(Boolean)
-            .join('\n')
-          if (isSnoozed(item, now))
-            return expanded
-              ? null
-              : html`<span class="chip">${strings.snoozedUntil(dayLabel(item.snoozedUntil!))}</span>`
-          if (confirmWaiting) {
-            const confirmTitle = [strings.confirmWaitingNote, title].filter(Boolean).join('\n')
-            return html`<span class="chip confirm" title=${confirmTitle}>${strings.confirmWaiting}</span>`
           }
-          const chip = dueChip?.tone === 'overdue' ? dueChip : prChip?.tone === 'danger' ? prChip : (dueChip ?? prChip)
-          return chip ? html`<span class=${`chip ${chip.tone}`.trim()} title=${title}>${chip.text}</span>` : null
-        })()}
+        </span>
       </span>
     </button>
+    ${!expanded && openNote ? html`<p class="note error row-error" role="status">${openNote}</p>` : null}
     ${
       expanded
         ? html`<div class="cardbar">
@@ -1146,10 +1205,11 @@ type RowActions = {
   onUndo: (item: BotItem) => void
   selected: number | null
   expanded: number | null
+  inlineMode: boolean
   details: Record<number, DetailState>
   openNote: { number: number; text: string } | null
   foldsOpen: { number: number; open: FocusRequest['open']; seq: number } | null
-  onToggle: (item: BotItem) => void
+  onOpen: (item: BotItem) => void
   onOpenChat: (item: BotItem) => void
   onSnooze: (item: BotItem, until: number | null) => void
 }
@@ -1158,6 +1218,7 @@ function Group({
   group,
   board,
   showBot,
+  numberChars,
   actions,
   onToggle,
   onMore
@@ -1165,16 +1226,16 @@ function Group({
   group: GroupView
   board: Board
   showBot: boolean
+  numberChars: number
   actions: RowActions
   onToggle: () => void
   onMore: () => void
 }) {
-  return html`<section class="group">
+  return html`<section class="group" style=${`--bot-item-number-chars:${numberChars}`}>
     <button class="group-head" aria-expanded=${group.open} onClick=${onToggle}>
-      <span class="chevron"><${Icon} name="chevron" size=${12} /></span>
-      <${StatusRing} status=${group.status} />
       <span class="group-label">${group.label}</span>
       <span class="group-count tabular">${group.count}</span>
+      <span class="chevron"><${Icon} name="chevron" size=${12} /></span>
     </button>
     ${
       group.open
@@ -1184,6 +1245,7 @@ function Group({
                   html`<${Row}
                     key=${item.number}
                     item=${item}
+                    groupStatus=${group.status}
                     room=${board.groups.find((entry) => entry.id === item.groupId)?.name ?? null}
                     avatar=${board.avatars[item.bot] ?? null}
                     now=${board.loadedAt}
@@ -1191,6 +1253,7 @@ function Group({
                     confirmWaiting=${isConfirmWaiting(item, board.loadedAt, board.chats)}
                     unread=${isItemUnread(item, board.loadedAt, board.chats)}
                     expanded=${actions.expanded === item.number}
+                    inlineMode=${actions.inlineMode}
                     detail=${actions.details[item.number]}
                     openNote=${actions.openNote?.number === item.number ? actions.openNote.text : null}
                     folds=${actions.foldsOpen?.number === item.number ? actions.foldsOpen : null}
@@ -1198,7 +1261,7 @@ function Group({
                     quick=${actions.quick(item)}
                     answers=${actions.answers(item)}
                     selected=${actions.selected === item.number}
-                    onToggle=${() => actions.onToggle(item)}
+                    onOpen=${() => actions.onOpen(item)}
                     onOpenChat=${() => actions.onOpenChat(item)}
                     onSnooze=${(until: number | null) => actions.onSnooze(item, until)}
                     onQuick=${() => actions.onQuick(item)}
@@ -1327,7 +1390,7 @@ export function App() {
     }
   }
 
-  async function toggleItem(item: BotItem): Promise<void> {
+  async function toggleItem(item: ItemOpenTarget): Promise<void> {
     if (expanded === item.number) return setExpanded(null)
     setExpanded(item.number)
     setOpenNote(null)
@@ -1341,6 +1404,25 @@ export function App() {
       setDetails((all) => ({ ...all, [item.number]: { status: 'failed', reason } }))
     }
   }
+
+  async function openNativeHome(item: ItemOpenTarget): Promise<void> {
+    setOpenNote(null)
+    try {
+      const answer = await orca.plugin.request('item.open', {
+        number: item.number,
+        botId: item.botId,
+        bot: item.bot
+      })
+      setOpenNote(answer.opened ? null : { number: item.number, text: answer.reason ?? t().panel.itemNotOpened })
+    } catch (failure) {
+      setOpenNote({ number: item.number, text: failure instanceof Error ? failure.message : String(failure) })
+    }
+  }
+
+  const itemOpener = createItemOpener(DEFAULT_ITEM_OPEN_MODE, {
+    openNativeHome,
+    toggleInlineDetail: toggleItem
+  })
 
   async function openChat(item: BotItem): Promise<void> {
     if (!item.chatId && !item.bot) return
@@ -1456,7 +1538,7 @@ export function App() {
       else if (!item) return
       else if (key === 'Enter' && !event.repeat && picked === item.number && open !== item.number && item.quickReply)
         quickAnswer(item)
-      else if (key === 'ArrowRight' && open !== item.number) void toggleItem(item)
+      else if (key === 'ArrowRight' && open !== item.number) void itemOpener.openItem(item)
       else if ((key === 'ArrowLeft' || key === 'Escape') && open === item.number) void toggleItem(item)
       else if (
         key === 'r' &&
@@ -1509,6 +1591,10 @@ export function App() {
   }
 
   const scopeName = view.bot ?? view.teams.find((team) => team.id === view.team)?.name ?? null
+  const numberChars = view.groups.reduce(
+    (widest, group) => group.rows.reduce((max, row) => Math.max(max, `#${row.number}`.length), widest),
+    3
+  )
   return html`<main>
     <div class="header">
       <div style="flex:1;min-width:0">
@@ -1577,8 +1663,10 @@ export function App() {
                 group=${group}
                 board=${board}
                 showBot=${view.bot === null}
+                numberChars=${numberChars}
                 actions=${{
                   expanded,
+                  inlineMode: itemOpener.mode === 'inline',
                   details,
                   openNote,
                   foldsOpen,
@@ -1587,7 +1675,7 @@ export function App() {
                   onQuick: quickAnswer,
                   onUndo: undoQuick,
                   selected,
-                  onToggle: toggleItem,
+                  onOpen: (item: BotItem) => void itemOpener.openItem(item),
                   onOpenChat: openChat,
                   onSnooze: snooze
                 }}
