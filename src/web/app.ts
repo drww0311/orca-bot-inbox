@@ -974,7 +974,8 @@ export function App() {
     setLoading(true)
     let retrying = false
     try {
-      setBoard(await orca.plugin.request('board.load', { force }, { timeoutMs: 45_000 }))
+      const loaded = await orca.plugin.request('board.load', { force }, { timeoutMs: 45_000 })
+      setBoard((prev) => (prev && prev.loadedAt > loaded.loadedAt ? prev : loaded))
       setDetails({})
       setError(null)
     } catch (failure) {
@@ -1098,14 +1099,23 @@ export function App() {
     void refresh()
     syncVisibility()
     const onVisibility = () => syncVisibility()
+    const onFocus = () => {
+      if (document.visibilityState !== 'visible') return
+      void orca.plugin
+        .request('board.load', { force: false }, { timeoutMs: 45_000 })
+        .then((loaded) => setBoard((prev) => (prev && prev.loadedAt > loaded.loadedAt ? prev : loaded)))
+        .catch(() => undefined)
+    }
     const onHide = () => reportVisibility(false)
     document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('focus', onFocus)
     window.addEventListener('pagehide', onHide)
     const heartbeat = setInterval(() => {
       if (document.visibilityState === 'visible') reportVisibility(true)
     }, PRESENCE_EVERY_MS)
     return () => {
       document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('focus', onFocus)
       window.removeEventListener('pagehide', onHide)
       clearInterval(heartbeat)
       clearTimeout(retry.current)

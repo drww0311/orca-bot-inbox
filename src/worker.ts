@@ -133,6 +133,7 @@ type RawWorktree = {
 export type WorktreeSnapshot = {
   chats: Record<string, ChatActivity>
   botWorkspaces: Set<string>
+  botSessions: Set<string>
 }
 
 /** Strips a host-qualified `identity:<host>|` prefix so workspace ids compare cleanly across APIs. */
@@ -141,11 +142,9 @@ export function normalizeWorkspaceId(id: string): string {
 }
 
 /**
- * Extracts per-chat state, unread flags, and bot-home workspace ids from
- * `orca worktree ps --limit 100 --json` (`botHome: true` only).
- * A chat counts as unread only when its workspace itself is still unread (`worktree.unread === true`)
- * AND the agent's activity is unread, avoiding stale `activity.unread` flags left on background/Home tabs
- * after the user has already read the bot in Orca's sidebar.
+ * Extracts per-chat state and unread flags from `botHome: true` worktrees, and collects
+ * workspace/session ids from all bot-associated worktrees (`worktree.bot` present) so
+ * `agent.status.changed` events in bot worker worktrees also trigger a refresh.
  */
 export function parseWorktreeSnapshot(raw: unknown): WorktreeSnapshot {
   const worktrees = Array.isArray((raw as { worktrees?: unknown } | null)?.worktrees)
@@ -153,8 +152,9 @@ export function parseWorktreeSnapshot(raw: unknown): WorktreeSnapshot {
     : []
   const chats: Record<string, ChatActivity> = {}
   const botWorkspaces = new Set<string>()
+  const botSessions = new Set<string>()
   for (const worktree of worktrees) {
-    if (worktree?.botHome !== true || typeof worktree.bot !== 'string' || !worktree.bot.trim()) continue
+    if (typeof worktree?.bot !== 'string' || !worktree.bot.trim()) continue
     const bot = worktree.bot.trim()
     if (typeof worktree.worktreeId === 'string' && worktree.worktreeId.trim()) {
       botWorkspaces.add(worktree.worktreeId.trim())
@@ -168,6 +168,8 @@ export function parseWorktreeSnapshot(raw: unknown): WorktreeSnapshot {
     for (const agent of agents) {
       if (typeof agent?.orcaSessionId !== 'string' || !agent.orcaSessionId.trim()) continue
       const key = normalizeChatId(agent.orcaSessionId)
+      botSessions.add(key)
+      if (worktree.botHome !== true) continue
       const state = typeof agent.state === 'string' && agent.state.trim() ? agent.state.trim() : null
       const unread = wsUnread && agent.activity?.unread === true
       const prev = chats[key]
@@ -182,7 +184,7 @@ export function parseWorktreeSnapshot(raw: unknown): WorktreeSnapshot {
       }
     }
   }
-  return { chats, botWorkspaces }
+  return { chats, botWorkspaces, botSessions }
 }
 
 /** Extracts per-chat state and unread flags from `orca worktree ps` (`botHome: true` only). */
@@ -213,10 +215,11 @@ export type AgentStatusEvent = {
 export function botEventScope(
   botWorkspaces: ReadonlySet<string>,
   board: Pick<Board, 'items' | 'chats'> | null,
-  groups: readonly StoredGroup[]
+  groups: readonly StoredGroup[],
+  botSessions?: ReadonlySet<string>
 ): BotEventScope {
   const workspaces = new Set<string>(botWorkspaces)
-  const sessions = new Set<string>()
+  const sessions = new Set<string>(botSessions)
   for (const group of groups) {
     if (group.workspaceId) {
       workspaces.add(group.workspaceId)
@@ -252,10 +255,10 @@ export async function loadBoard(
   runner: Runner = orcaCli,
   avatars: (names: string[]) => Promise<Board['avatars']> = botAvatars,
   groups: () => Promise<StoredGroup[]> = storedGroups,
-  onBotWorkspaces?: (workspaces: Set<string>) => void
+  onWorktreeScope?: (workspaces: Set<string>, sessions: Set<string>) => void
 ): Promise<Board> {
   const [bots, snapshot] = await Promise.all([botRefs(runner), loadWorktrees(runner)])
-  if (snapshot) onBotWorkspaces?.(snapshot.botWorkspaces)
+  if (snapshot) onWorktreeScope?.(snapshot.botWorkspaces, snapshot.botSessions)
   const chats = snapshot?.chats ?? null
   const byId = new Map(bots.map((bot) => [bot.id, bot.name] as const))
   const names = bots.map((bot) => bot.name)
@@ -551,13 +554,13 @@ export function createPanelOpener(runner: Runner): () => Promise<void> {
   }
 }
 
-/** Poll every 2 minutes while a panel is visible, and every 5 minutes when closed/hidden. */
-export const POLL_VISIBLE_MS = 120_000
-export const POLL_HIDDEN_MS = 300_000
+/** Poll every 10 seconds while a panel is visible, and every 45 seconds when closed/hidden. */
+export const POLL_VISIBLE_MS = 10_000
+export const POLL_HIDDEN_MS = 45_000
 export const PANEL_PRESENCE_TTL_MS = 210_000
 /** An agent's status moves in bursts: one read once the burst settles. */
-const SETTLE_MS = 3_000
-const FRESH_MS = 15_000
+const SETTLE_MS = 1_000
+const FRESH_MS = 0
 const SNOOZES_KEY = 'snoozes'
 const STATUS_ITEM = 'needs-you'
 
@@ -573,6 +576,10 @@ export function createPanelTracker(ttlMs = PANEL_PRESENCE_TTL_MS) {
       if (visible) visiblePanels.set(panelId, now)
       else visiblePanels.delete(panelId)
       return visiblePanels.size > 0
+    },
+    isVisible(panelId: string, now = Date.now()): boolean {
+      prune(now)
+      return visiblePanels.has(panelId)
     },
     hasVisible(now = Date.now()): boolean {
       prune(now)
@@ -615,6 +622,7 @@ export function activateWorker(orca: OrcaWorkerApi, deps: WorkerDeps = {}): { di
   // as the last read found them: where a group's room opens is never sent to the panel
   let groups: StoredGroup[] = []
   let botWorkspaces = new Set<string>()
+  let botSessions = new Set<string>()
   let eventScope: BotEventScope | null = null
   let disposed = false
   const panels = createPanelTracker()
@@ -640,7 +648,7 @@ export function activateWorker(orca: OrcaWorkerApi, deps: WorkerDeps = {}): { di
     latestRead = raw
     const board = withSnoozes(raw, await snoozes(), now)
     latest = board
-    eventScope = botEventScope(botWorkspaces, board, groups)
+    eventScope = botEventScope(botWorkspaces, board, groups, botSessions)
     const waiting = waitingOnYou(board, now)
     const unread = board.failures.map((failure) => failure.bot)
     await orca.host
@@ -669,8 +677,9 @@ export function activateWorker(orca: OrcaWorkerApi, deps: WorkerDeps = {}): { di
           (found) => (groups = found),
           () => groups
         ),
-      (found) => {
-        botWorkspaces = found
+      (foundWorkspaces, foundSessions) => {
+        botWorkspaces = foundWorkspaces
+        botSessions = foundSessions
       }
     )
       .then(publish)
@@ -740,8 +749,11 @@ export function activateWorker(orca: OrcaWorkerApi, deps: WorkerDeps = {}): { di
   orca.panels.handle('panel.visibility', (input, context) => {
     if (context?.panel?.id) {
       const wasVisible = panels.hasVisible()
-      const nowVisible = panels.setVisible(context.panel.id, input.visible === true)
+      const wasPanelVisible = panels.isVisible(context.panel.id)
+      const nextVisible = input.visible === true
+      const nowVisible = panels.setVisible(context.panel.id, nextVisible)
       if (wasVisible !== nowVisible) schedulePoll()
+      if (nextVisible && !wasPanelVisible) void read().catch(log)
     }
     return { ok: true as const }
   })

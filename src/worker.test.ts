@@ -515,7 +515,7 @@ test('loadBoard attaches bot ids and openItemInHome opens the native Home item d
   assert.equal(missing.opened, false)
 })
 
-test('isBotAgentEvent filters out unrelated worktrees and workers while matching bot homes, groups, and chats', () => {
+test('isBotAgentEvent filters out unrelated worktrees while matching bot homes, bot worker worktrees, groups, and chats', () => {
   const snapshot = parseWorktreeSnapshot({
     worktrees: [
       {
@@ -532,6 +532,12 @@ test('isBotAgentEvent filters out unrelated worktrees and workers while matching
         worktreeId: 'repo::/tmp/worker-wt',
         unread: false,
         agents: [{ orcaSessionId: 'orca_session_id:worker-sess-1', state: 'working', activity: { unread: false } }]
+      },
+      {
+        botHome: false,
+        worktreeId: 'repo::/tmp/unrelated',
+        unread: false,
+        agents: [{ orcaSessionId: 'orca_session_id:unrelated-sess-1', state: 'working', activity: { unread: false } }]
       }
     ]
   })
@@ -541,18 +547,21 @@ test('isBotAgentEvent filters out unrelated worktrees and workers while matching
       chats: snapshot.chats,
       items: [item({ number: 1, chatId: 'chat:item-chat-9' })]
     },
-    [{ id: 'g1', name: 'Team', memberIds: ['b1'], workspaceId: 'folder:group-home', sessionIds: ['group-sess-1'] }]
+    [{ id: 'g1', name: 'Team', memberIds: ['b1'], workspaceId: 'folder:group-home', sessionIds: ['group-sess-1'] }],
+    snapshot.botSessions
   )
   assert.equal(isBotAgentEvent({ workspaceId: 'folder:bot-home-1' }, null), false)
   assert.equal(isBotAgentEvent({ workspaceId: 'folder:bot-home-1' }, scope), true)
   assert.equal(isBotAgentEvent({ workspaceId: 'identity:local|folder:bot-home-1' }, scope), true)
   assert.equal(isBotAgentEvent({ workspaceId: null, workspaceListId: 'wt2:local:bot-home-1' }, scope), true)
+  assert.equal(isBotAgentEvent({ workspaceId: 'repo::/tmp/worker-wt', sessionId: 'worker-sess-1' }, scope), true)
+  assert.equal(isBotAgentEvent({ workspaceId: null, sessionId: 'worker-sess-1' }, scope), true)
   assert.equal(isBotAgentEvent({ workspaceId: 'folder:group-home' }, scope), true)
   assert.equal(isBotAgentEvent({ workspaceId: null, sessionId: 'orca_session_id:chat-home-1' }, scope), true)
   assert.equal(isBotAgentEvent({ workspaceId: null, sessionId: 'item-chat-9' }, scope), true)
   assert.equal(isBotAgentEvent({ workspaceId: null, sessionId: 'group-sess-1' }, scope), true)
-  // unrelated worktrees and worker sessions are ignored
-  assert.equal(isBotAgentEvent({ workspaceId: 'repo::/tmp/worker-wt', sessionId: 'worker-sess-1' }, scope), false)
+  // unrelated worktrees and sessions are ignored
+  assert.equal(isBotAgentEvent({ workspaceId: 'repo::/tmp/unrelated', sessionId: 'unrelated-sess-1' }, scope), false)
   assert.equal(isBotAgentEvent({ workspaceId: 'repo::/tmp/unrelated' }, scope), false)
   assert.equal(isBotAgentEvent({ workspaceId: null }, scope), false)
 })
@@ -759,6 +768,17 @@ test('activateWorker serves cached board immediately (SWR), skips unrelated even
     await handlers.get('chat.open')!({ chatId: 'chat-home', bot: 'MainBot' }, ctx)
     await new Promise((resolve) => setTimeout(resolve, 35))
     assert.equal(listCalls, 3)
+
+    // returning to panel (panel.visibility false -> true) refreshes immediately
+    await handlers.get('panel.visibility')!({ visible: false }, ctx)
+    await handlers.get('panel.visibility')!({ visible: true }, ctx)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    assert.equal(listCalls, 4)
+
+    // heartbeat (already visible -> visible) does NOT trigger an extra read
+    await handlers.get('panel.visibility')!({ visible: true }, ctx)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    assert.equal(listCalls, 4)
   } finally {
     worker.dispose()
   }
