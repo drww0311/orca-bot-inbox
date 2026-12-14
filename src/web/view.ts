@@ -19,7 +19,12 @@ import {
 import { language, t } from '../i18n'
 
 export { botHasUnread, groupOf, isConfirmWaiting, isItemChatUnread, isItemUnread, isSnoozed, isUpdateReport }
-import type { Board, BotItem, LinkedPr } from '../protocol'
+import type { Board, BoardUpdate, BotItem, LinkedPr } from '../protocol'
+
+/** Merges a `board.changed` update into the previous board, keeping cached avatars when omitted. */
+export function mergeBoardUpdate(prev: Board | null, next: BoardUpdate): Board {
+  return { ...next, avatars: next.avatars ?? prev?.avatars ?? {} }
+}
 
 /** Rows shown before "Show N more": more for what waits on you, so the folded headers stay near. */
 export const ROW_CAP = 6

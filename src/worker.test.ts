@@ -1,5 +1,17 @@
 import { assert, test } from 'orca/testing'
-import { loadBoard, openChat, parseWorktreeChats } from './worker'
+import {
+  POLL_HIDDEN_MS,
+  POLL_VISIBLE_MS,
+  botEventScope,
+  createPanelOpener,
+  createPanelTracker,
+  isBotAgentEvent,
+  loadBoard,
+  openChat,
+  parseWorktreeChats,
+  parseWorktreeSnapshot,
+  prepareBoardUpdate
+} from './worker'
 import { DAY, NOW, inLanguage, item } from './test-fixtures'
 
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
@@ -296,140 +308,9 @@ test('an unreadable bot keeps its items known, so its answer is no flood, and th
   })
 })
 
-test('an answer goes to the chat that owns the item, only while the item still waits on you', async () => {
-  const { answerItem } = await import('./worker')
-  const calls: string[][] = []
-  let status = 'needs_you'
-  const runner = async (args: string[]) => {
-    calls.push(args)
-    if (args[0] === 'bot')
-      return envelope({
-        item: {
-          number: 62,
-          status,
-          title: 'Jeton Sentry',
-          owner: { name: 'Security Officer' },
-          question: { eventId: 'e1066' }
-        }
-      })
-    return envelope({ sent: true })
-  }
-  assert.deepEqual(await answerItem(runner, 62, [{ question: 'Tu les changes ?', reply: '  Oui\u0007 ' }]), {
-    sent: true,
-    question: 'e1066'
-  })
-  const send = calls.find((args) => args[0] === 'orchestration')!
-  assert.deepEqual(send.slice(0, 10), [
-    'orchestration',
-    'send',
-    '--from',
-    'plugin:bot-inbox',
-    '--to',
-    'bot:Security Officer',
-    '--type',
-    'status',
-    '--item',
-    '62'
-  ])
-  assert.match(send[send.indexOf('--body') + 1]!, /Question : Tu les changes \?\nRéponse : Oui\n/)
-  calls.length = 0
-  status = 'done'
-  assert.deepEqual(await answerItem(runner, 62, [{ question: 'Q', reply: 'Oui' }]), {
-    sent: false,
-    reason: "La carte n'attend plus ta réponse"
-  })
-  assert.ok(calls.every((args) => args[0] !== 'orchestration'))
-  assert.deepEqual(await answerItem(runner, 62, [{ question: 'Q', reply: '   ' }]), {
-    sent: false,
-    reason: 'Choisis ou écris une réponse'
-  })
-})
-
-test('a question already answered from here is not answered twice, and a new question can be', async () => {
-  const { answerItem } = await import('./worker')
-  let question = 'e1066'
-  const runner = async (args: string[]) =>
-    args[0] === 'bot'
-      ? envelope({
-          item: { status: 'needs_you', title: 'T', owner: { name: 'Cofounder' }, question: { eventId: question } }
-        })
-      : envelope({ sent: true })
-  assert.deepEqual(await answerItem(runner, 5, [{ question: 'Q', reply: 'Oui' }], 'e1066'), {
-    sent: false,
-    reason: "Tu as déjà répondu ; Cofounder ne l'a pas encore lu"
-  })
-  question = 'e2000'
-  assert.equal((await answerItem(runner, 5, [{ question: 'Q', reply: 'Oui' }], 'e1066')).sent, true)
-})
-
-test('an answered card waits on its bot until the bot asks something else or moves it', async () => {
-  const { withAnswers, waitingOnYou } = await import('./worker')
-  const at = NOW - 60_000
-  const board = {
-    loadedAt: NOW,
-    failures: [],
-    groups: [],
-    avatars: {},
-    snoozedHere: [],
-    chats: null,
-    items: [
-      item({ number: 1, questionId: 'e1' }),
-      item({ number: 2, questionId: 'e9' }),
-      item({ number: 3, questionId: 'e3' })
-    ]
-  }
-  const shown = withAnswers(board, { '1': { question: 'e1', at }, '2': { question: 'e2', at } })
-  assert.deepEqual(
-    shown.items.map((row) => [row.number, row.status, row.answeredAt]),
-    [
-      [1, 'waiting', at],
-      [2, 'needs_you', null],
-      [3, 'needs_you', null]
-    ]
-  )
-  assert.match(shown.items[0]!.waitsOn!, /^que Cofounder lise ta réponse, envoyée à/)
-  assert.deepEqual(
-    waitingOnYou(shown, NOW).map((row) => row.number),
-    [2, 3]
-  )
-})
-
-test('on an English machine the bot gets its answer in English, and the status bar and notifications speak it', async () => {
-  const { answerBody, answerItem, attentionLine, notificationOf, failedLine } = await import('./worker')
+test('on an English machine the status bar and notifications speak English', async () => {
+  const { attentionLine, notificationOf, failedLine } = await import('./worker')
   await inLanguage('en', async () => {
-    assert.equal(
-      answerBody(62, 'Sentry token', [{ question: 'Rotate them?', reply: 'Yes' }]),
-      [
-        'Answer from your owner to item 62 "Sentry token", sent from the Bot Inbox panel.',
-        '',
-        'Question: Rotate them?\nAnswer: Yes',
-        '',
-        'Carry on accordingly, then reply in this chat or update item 62 with orca bot item comment or set.'
-      ].join('\n')
-    )
-    assert.match(
-      answerBody(5, 'T', [
-        { question: 'A?', reply: 'x' },
-        { question: 'B?', reply: 'y' }
-      ]),
-      /\n- A\?\n {2}Answer: x\n- B\?\n {2}Answer: y\n/
-    )
-    const calls: string[][] = []
-    const runner = async (args: string[]) => {
-      calls.push(args)
-      return args[0] === 'bot'
-        ? envelope({
-            item: { status: 'needs_you', title: 'T', owner: { name: 'Cofounder' }, question: { eventId: 'e1' } }
-          })
-        : envelope({ sent: true })
-    }
-    await answerItem(runner, 5, [{ question: 'Q', reply: 'Yes' }])
-    const send = calls.find((args) => args[0] === 'orchestration')!
-    assert.equal(send[send.indexOf('--subject') + 1], 'Your answer to item 5')
-    assert.deepEqual(await answerItem(runner, 5, [{ question: 'Q', reply: ' ' }]), {
-      sent: false,
-      reason: 'Pick or write an answer'
-    })
     const a = item({ number: 1, bot: 'Cofounder', title: 'Pick' })
     const b = item({ number: 2, bot: 'Release Manager' })
     assert.deepEqual(attentionLine([a, b], ['Broken']), {
@@ -445,35 +326,9 @@ test('on an English machine the bot gets its answer in English, and the status b
   })
 })
 
-test('on a Japanese machine the bot gets its answer in Japanese, and the status bar and notifications speak it', async () => {
-  const { answerBody, answerItem, attentionLine, notificationOf, failedLine, withAnswers } = await import('./worker')
+test('on a Japanese machine the status bar and notifications speak Japanese', async () => {
+  const { attentionLine, notificationOf, failedLine } = await import('./worker')
   await inLanguage('ja', async () => {
-    assert.equal(
-      answerBody(62, 'Sentryトークン', [{ question: '更新しますか？', reply: 'はい' }]),
-      [
-        'Bot Inboxパネルから送信された、項目 62「Sentryトークン」に対するオーナーの回答です。',
-        '',
-        '質問: 更新しますか？\n回答: はい',
-        '',
-        'この回答に沿って作業を続け、このチャットで返信するか、orca bot item comment または set で項目 62 を更新してください。'
-      ].join('\n')
-    )
-    const calls: string[][] = []
-    const runner = async (args: string[]) => {
-      calls.push(args)
-      return args[0] === 'bot'
-        ? envelope({
-            item: { status: 'needs_you', title: 'T', owner: { name: 'メインBot' }, question: { eventId: 'e1' } }
-          })
-        : envelope({ sent: true })
-    }
-    await answerItem(runner, 5, [{ question: '確認', reply: '進めて' }])
-    const send = calls.find((args) => args[0] === 'orchestration')!
-    assert.equal(send[send.indexOf('--subject') + 1], '項目 5 への回答')
-    assert.deepEqual(await answerItem(runner, 5, [{ question: '確認', reply: ' ' }]), {
-      sent: false,
-      reason: '回答を選択または入力してください'
-    })
     const a = item({ number: 1, bot: 'メインBot', title: '方針確認', questionId: 'e1' })
     const b = item({ number: 2, bot: '日報作成Bot' })
     assert.deepEqual(attentionLine([a, b], ['Broken']), {
@@ -486,11 +341,6 @@ test('on a Japanese machine the bot gets its answer in Japanese, and the status 
     assert.equal(failedLine('timeout').tooltip, 'Bot Inbox: Botを読み取れませんでした（timeout）')
     assert.deepEqual(notificationOf([a]), { title: 'メインBotが回答を待っています', body: '1 方針確認' })
     assert.equal(notificationOf([a, b])?.title, '新しく2件の要対応があります')
-    const answered = withAnswers(
-      { loadedAt: NOW, failures: [], avatars: {}, snoozedHere: [], chats: null, groups: [], items: [a] },
-      { '1': { question: 'e1', at: NOW - 60_000 } }
-    )
-    assert.match(answered.items[0]!.waitsOn!, /に送信した回答をメインBotが確認するのを待っています$/)
   })
 })
 
@@ -580,32 +430,17 @@ test('an item, a chat or a bot of the last read names the server to ask', async 
   assert.equal(environmentOf(null, { number: 76 }), null)
 })
 
-test("an item of a paired server's bot is shown and answered on that server", async () => {
-  const { answerItem, showItem } = await import('./worker')
+test("an item of a paired server's bot is shown on that server", async () => {
+  const { showItem } = await import('./worker')
   const calls: string[][] = []
   const runner = async (args: string[]) => {
     calls.push(args)
-    if (args[0] === 'bot')
-      return envelope({
-        item: { number: 76, status: 'needs_you', title: 'T', owner: { name: 'Reviewer' }, question: { eventId: 'e7' } }
-      })
-    return envelope({ sent: true })
+    return envelope({
+      item: { number: 76, status: 'needs_you', title: 'T', owner: { name: 'Reviewer' }, question: { eventId: 'e7' } }
+    })
   }
   await showItem(runner, 76, 'build-mac')
   assert.deepEqual(calls[0], ['bot', 'item', 'show', '76', '--environment', 'build-mac', '--json'])
-  calls.length = 0
-  assert.deepEqual(await answerItem(runner, 76, [{ question: 'Q', reply: 'Oui' }], null, 'build-mac'), {
-    sent: true,
-    question: 'e7'
-  })
-  assert.deepEqual(calls[0], ['bot', 'item', 'show', '76', '--environment', 'build-mac', '--json'])
-  const send = calls.find((args) => args[0] === 'orchestration')!
-  assert.equal(send[send.indexOf('--to') + 1], 'bot:Reviewer')
-  assert.deepEqual(send.slice(-3), ['--environment', 'build-mac', '--json'])
-  // this computer's bot: no --environment, as before
-  calls.length = 0
-  await answerItem(runner, 76, [{ question: 'Q', reply: 'Oui' }])
-  assert.ok(calls.every((args) => !args.includes('--environment')))
 })
 
 test("a paired server's chat is found on that server and opened here, a Git worktree by this Orca's id for it", async () => {
@@ -678,4 +513,273 @@ test('loadBoard attaches bot ids and openItemInHome opens the native Home item d
 
   const missing = await openItemInHome(null, { number: 12, bot: 'Unknown' }, async () => ({ opened: true }))
   assert.equal(missing.opened, false)
+})
+
+test('isBotAgentEvent filters out unrelated worktrees while matching bot homes, bot worker worktrees, groups, and chats', () => {
+  const snapshot = parseWorktreeSnapshot({
+    worktrees: [
+      {
+        botHome: true,
+        bot: 'メインBot',
+        worktreeId: 'folder:bot-home-1',
+        identity: { key: 'wt2:local:bot-home-1' },
+        unread: false,
+        agents: [{ orcaSessionId: 'orca_session_id:chat-home-1', state: 'done', activity: { unread: false } }]
+      },
+      {
+        botHome: false,
+        bot: 'メインBot',
+        worktreeId: 'repo::/tmp/worker-wt',
+        unread: false,
+        agents: [{ orcaSessionId: 'orca_session_id:worker-sess-1', state: 'working', activity: { unread: false } }]
+      },
+      {
+        botHome: false,
+        worktreeId: 'repo::/tmp/unrelated',
+        unread: false,
+        agents: [{ orcaSessionId: 'orca_session_id:unrelated-sess-1', state: 'working', activity: { unread: false } }]
+      }
+    ]
+  })
+  const scope = botEventScope(
+    snapshot.botWorkspaces,
+    {
+      chats: snapshot.chats,
+      items: [item({ number: 1, chatId: 'chat:item-chat-9' })]
+    },
+    [{ id: 'g1', name: 'Team', memberIds: ['b1'], workspaceId: 'folder:group-home', sessionIds: ['group-sess-1'] }],
+    snapshot.botSessions
+  )
+  assert.equal(isBotAgentEvent({ workspaceId: 'folder:bot-home-1' }, null), false)
+  assert.equal(isBotAgentEvent({ workspaceId: 'folder:bot-home-1' }, scope), true)
+  assert.equal(isBotAgentEvent({ workspaceId: 'identity:local|folder:bot-home-1' }, scope), true)
+  assert.equal(isBotAgentEvent({ workspaceId: null, workspaceListId: 'wt2:local:bot-home-1' }, scope), true)
+  assert.equal(isBotAgentEvent({ workspaceId: 'repo::/tmp/worker-wt', sessionId: 'worker-sess-1' }, scope), true)
+  assert.equal(isBotAgentEvent({ workspaceId: null, sessionId: 'worker-sess-1' }, scope), true)
+  assert.equal(isBotAgentEvent({ workspaceId: 'folder:group-home' }, scope), true)
+  assert.equal(isBotAgentEvent({ workspaceId: null, sessionId: 'orca_session_id:chat-home-1' }, scope), true)
+  assert.equal(isBotAgentEvent({ workspaceId: null, sessionId: 'item-chat-9' }, scope), true)
+  assert.equal(isBotAgentEvent({ workspaceId: null, sessionId: 'group-sess-1' }, scope), true)
+  // unrelated worktrees and sessions are ignored
+  assert.equal(isBotAgentEvent({ workspaceId: 'repo::/tmp/unrelated', sessionId: 'unrelated-sess-1' }, scope), false)
+  assert.equal(isBotAgentEvent({ workspaceId: 'repo::/tmp/unrelated' }, scope), false)
+  assert.equal(isBotAgentEvent({ workspaceId: null }, scope), false)
+})
+
+test('loadBoard fetches every bot concurrently instead of batching by 3', async () => {
+  const bots = Array.from({ length: 6 }, (_, i) => ({ id: `b${i}`, name: `Bot${i}` }))
+  let inFlight = 0
+  let maxInFlight = 0
+  const runner = async (args: string[]) => {
+    if (args[0] === 'bot' && args[1] === 'list') return envelope({ bots })
+    if (args[0] === 'worktree') return envelope({ worktrees: [] })
+    inFlight++
+    maxInFlight = Math.max(maxInFlight, inFlight)
+    await new Promise((resolve) => setTimeout(resolve, 15))
+    inFlight--
+    return envelope({ items: [], nextCursor: null })
+  }
+  await loadBoard(
+    runner,
+    async () => ({}),
+    async () => []
+  )
+  assert.equal(maxInFlight, 6)
+})
+
+test('createPanelTracker switches between active and idle poll intervals and expires stale presence', () => {
+  const tracker = createPanelTracker(10_000)
+  assert.equal(tracker.pollIntervalMs(0), POLL_HIDDEN_MS)
+  assert.equal(tracker.setVisible('p1', true, 1_000), true)
+  assert.equal(tracker.pollIntervalMs(2_000), POLL_VISIBLE_MS)
+  assert.equal(tracker.setVisible('p2', true, 3_000), true)
+  assert.equal(tracker.setVisible('p1', false, 4_000), true)
+  assert.equal(tracker.pollIntervalMs(5_000), POLL_VISIBLE_MS)
+  assert.equal(tracker.setVisible('p2', false, 6_000), false)
+  assert.equal(tracker.pollIntervalMs(6_000), POLL_HIDDEN_MS)
+  // expires automatically if a panel vanishes without sending visible: false
+  tracker.setVisible('p3', true, 10_000)
+  assert.equal(tracker.pollIntervalMs(15_000), POLL_VISIBLE_MS)
+  assert.equal(tracker.pollIntervalMs(20_001), POLL_HIDDEN_MS)
+})
+
+test('createPanelOpener resolves pluginKey once and retries resolution only when open fails', async () => {
+  const calls: string[][] = []
+  let failOpen = false
+  const openPanel = createPanelOpener(async (args) => {
+    calls.push(args)
+    if (args[0] === 'plugin' && args[1] === 'list') return envelope({ plugins: [{ pluginKey: 'local.bot-inbox' }] })
+    if (args[0] === 'plugin' && args[1] === 'open' && failOpen) {
+      failOpen = false
+      throw new Error('stale key')
+    }
+    return envelope({ opened: true })
+  })
+  await openPanel()
+  await openPanel()
+  await openPanel()
+  assert.equal(calls.filter((args) => args[1] === 'list').length, 1)
+  assert.equal(calls.filter((args) => args[1] === 'open').length, 3)
+
+  failOpen = true
+  await openPanel()
+  assert.equal(calls.filter((args) => args[1] === 'list').length, 2)
+  assert.equal(calls.filter((args) => args[1] === 'open').length, 5)
+})
+
+test('prepareBoardUpdate omits unchanged avatars and includes them again when changed', () => {
+  const board = {
+    loadedAt: NOW,
+    failures: [],
+    groups: [],
+    avatars: { MainBot: 'data:image/svg+xml;base64,AAA' },
+    snoozedHere: [],
+    chats: null,
+    items: []
+  }
+  const first = prepareBoardUpdate(board, null)
+  assert.deepEqual(first.update.avatars, board.avatars)
+  const second = prepareBoardUpdate({ ...board, loadedAt: NOW + 1_000 }, first.avatarsFingerprint)
+  assert.equal('avatars' in second.update, false)
+  const changed = prepareBoardUpdate(
+    { ...board, avatars: { MainBot: 'data:image/svg+xml;base64,BBB' } },
+    second.avatarsFingerprint
+  )
+  assert.deepEqual(changed.update.avatars, { MainBot: 'data:image/svg+xml;base64,BBB' })
+})
+
+test('activateWorker serves cached board immediately (SWR), skips unrelated events and post-open reads, omits unchanged avatars, and removes item.answer', async () => {
+  const { activateWorker } = await import('./worker')
+  const handlers = new Map<string, (input: unknown, ctx: unknown) => unknown>()
+  const events = new Map<string, (payload: unknown) => void>()
+  const posted: { event: string; payload: unknown }[] = []
+  let title = 'First'
+  let listCalls = 0
+  let avatarCalls = 0
+  const runner = async (args: string[]) => {
+    if (args[0] === 'bot' && args[1] === 'list') {
+      listCalls++
+      return envelope({ bots: [{ id: 'bot-1', name: 'MainBot' }] })
+    }
+    if (args[0] === 'worktree') {
+      return envelope({
+        worktrees: [
+          {
+            botHome: true,
+            bot: 'MainBot',
+            worktreeId: 'folder:bot-home',
+            unread: false,
+            agents: [{ orcaSessionId: 'chat-home', state: 'done', activity: { unread: false } }]
+          }
+        ]
+      })
+    }
+    if (args[0] === 'bot' && args[1] === 'chats' && args[2] === 'open') return envelope({ opened: true })
+    return envelope({
+      items: [{ number: 10, status: 'needs_you', title, createdAt: NOW - DAY, chat: { id: 'chat-home' } }],
+      nextCursor: null
+    })
+  }
+  const fakeOrca = {
+    api: { major: 1, minor: 10 },
+    commands: { register: () => ({ dispose() {} }) },
+    events: {
+      on: (name: string, fn: (payload: unknown) => void) => {
+        events.set(name, fn)
+        return { dispose() {} }
+      }
+    },
+    hooks: { on: () => ({ dispose() {} }) },
+    host: { call: async () => ({ ok: true, workspaces: [] }), has: () => true },
+    panels: {
+      handle: (name: string, fn: (input: unknown, ctx: unknown) => unknown) => {
+        handlers.set(name, fn)
+        return { dispose() {} }
+      },
+      post: (event: string, payload: unknown) => {
+        posted.push({ event, payload })
+      }
+    },
+    storage: { get: async () => null, set: async () => {}, delete: async () => {}, keys: async () => [] },
+    settings: { get: async () => 'en', set: async () => {}, onDidChange: () => ({ dispose() {} }) },
+    secrets: { get: async () => null, set: async () => {}, delete: async () => {} },
+    grantedCapabilities: [],
+    log: () => {}
+  } as unknown as Parameters<typeof activateWorker>[0]
+
+  const worker = activateWorker(fakeOrca, {
+    runner,
+    avatars: async () => {
+      avatarCalls++
+      return { MainBot: 'data:image/svg+xml;base64,ICON' }
+    },
+    groups: async () => [],
+    openUrl: async () => ({ opened: true }),
+    settleMs: 15,
+    freshMs: 0
+  })
+
+  try {
+    // wait for initial read
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    assert.equal(listCalls, 1)
+    assert.equal(avatarCalls, 1)
+    assert.equal(handlers.has('item.answer'), false)
+    assert.equal(posted.length, 1)
+    assert.deepEqual((posted[0]!.payload as { avatars?: Record<string, string> }).avatars, {
+      MainBot: 'data:image/svg+xml;base64,ICON'
+    })
+
+    // stale-while-revalidate: returns cached board immediately and refreshes in background
+    title = 'Second'
+    const ctx = { panel: { id: 'panel-1', surface: 'panel', contributionId: 'bot-inbox' } }
+    const immediate = (await handlers.get('board.load')!({ force: false }, ctx)) as { items: { title: string }[] }
+    assert.equal(immediate.items[0]!.title, 'First')
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    assert.equal(listCalls, 2)
+    // avatars were cached on worker AND omitted on second board.changed post
+    assert.equal(avatarCalls, 1)
+    assert.equal(posted.length, 2)
+    assert.equal('avatars' in (posted[1]!.payload as Record<string, unknown>), false)
+    assert.equal((posted[1]!.payload as { items: { title: string }[] }).items[0]!.title, 'Second')
+
+    // unrelated agent.status.changed triggers no read
+    events.get('agent.status.changed')!({
+      workspaceId: 'repo::/tmp/other',
+      state: 'done',
+      paneKey: 'p',
+      receivedAt: NOW
+    })
+    await new Promise((resolve) => setTimeout(resolve, 35))
+    assert.equal(listCalls, 2)
+
+    // bot home agent.status.changed triggers a read after settleMs
+    events.get('agent.status.changed')!({
+      workspaceId: 'folder:bot-home',
+      state: 'done',
+      paneKey: 'p',
+      receivedAt: NOW
+    })
+    await new Promise((resolve) => setTimeout(resolve, 35))
+    assert.equal(listCalls, 3)
+
+    // item.open and chat.open do NOT schedule follow-up board reads
+    await handlers.get('item.open')!({ number: 10, bot: 'MainBot', botId: 'bot-1' }, ctx)
+    await handlers.get('chat.open')!({ chatId: 'chat-home', bot: 'MainBot' }, ctx)
+    await new Promise((resolve) => setTimeout(resolve, 35))
+    assert.equal(listCalls, 3)
+
+    // returning to panel (panel.visibility false -> true) refreshes immediately
+    await handlers.get('panel.visibility')!({ visible: false }, ctx)
+    await handlers.get('panel.visibility')!({ visible: true }, ctx)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    assert.equal(listCalls, 4)
+
+    // heartbeat (already visible -> visible) does NOT trigger an extra read
+    await handlers.get('panel.visibility')!({ visible: true }, ctx)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    assert.equal(listCalls, 4)
+  } finally {
+    worker.dispose()
+  }
 })
