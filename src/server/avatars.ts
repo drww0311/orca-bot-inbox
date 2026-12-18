@@ -100,6 +100,7 @@ export function mascotFile(files: readonly string[], mascot: string): string | u
 }
 
 const cache = new Map<string, string>()
+const assetDirFiles = new Map<string, string[]>()
 
 /**
  * Each named bot's mascot as a data URL. A bot whose folder is not on this computer (one of a
@@ -120,7 +121,11 @@ export async function botAvatars(
   const mascots = await mascotsByBot(botsDir).catch(() => new Map<string, string>())
   if (!mascots.size) return uploaded
   for (const dir of appAssets) {
-    const files = await readdir(dir).catch(() => null)
+    let files = assetDirFiles.get(dir) ?? null
+    if (!files) {
+      files = await readdir(dir).catch(() => null)
+      if (files) assetDirFiles.set(dir, files)
+    }
     if (!files) continue
     const avatars: Record<string, string> = { ...uploaded }
     for (const name of names) {

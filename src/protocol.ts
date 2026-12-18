@@ -86,7 +86,7 @@ export type Board = {
 declare module 'orca' {
   interface PluginRequests {
     /** Every open item of every bot on this computer, read through the `orca` CLI. */
-    'board.load': { output: Board }
+    'board.load': { input: { force?: boolean } | undefined; output: Board }
     /** One item's full content, as `orca bot item show` gives it. */
     'item.show': { input: { number: number; bot?: string }; output: ItemDetail }
     /** Shows the bot's workspace holding this chat, where the person answers. */

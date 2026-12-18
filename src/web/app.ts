@@ -1216,17 +1216,17 @@ export function App() {
   const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   /** A worker that restarts (an update, a reload) drops the first read: retried a few times, quickly. */
-  async function refresh(attempt = 0): Promise<void> {
+  async function refresh(attempt = 0, force = false): Promise<void> {
     setLoading(true)
     let retrying = false
     try {
-      setBoard(await orca.plugin.request('board.load', undefined, { timeoutMs: 45_000 }))
-      setDetails({})
+      setBoard(await orca.plugin.request('board.load', force ? { force: true } : undefined, { timeoutMs: 45_000 }))
+      if (force) setDetails({})
       setError(null)
     } catch (failure) {
       if (attempt < FIRST_READ_RETRIES) {
         retrying = true
-        retry.current = setTimeout(() => void refresh(attempt + 1), RETRY_AFTER_MS)
+        retry.current = setTimeout(() => void refresh(attempt + 1, force), RETRY_AFTER_MS)
         return
       }
       setError(failure instanceof Error ? failure.message : String(failure))
@@ -1274,6 +1274,18 @@ export function App() {
     setSeen(first)
     setSeenState('ready')
     void orca.host.call('storage.set', { key: SEEN_KEY, value: first }).catch(() => undefined)
+  }, [board, seenState])
+  useEffect(() => {
+    if (seenState !== 'ready' || !board || board.failures.length > 0) return
+    const open = new Set(board.items.map((item) => String(item.number)))
+    setSeen((all) => {
+      if (!all) return all
+      const entries = Object.entries(all).filter(([key]) => open.has(key))
+      if (entries.length === Object.keys(all).length) return all
+      const next = Object.fromEntries(entries)
+      void orca.host.call('storage.set', { key: SEEN_KEY, value: next }).catch(() => undefined)
+      return next
+    })
   }, [board, seenState])
 
   // a reply from the row leaves after a few seconds, so a slip of the finger can still be taken back
@@ -1503,7 +1515,7 @@ export function App() {
     title=${strings.refresh}
     aria-disabled=${loading}
     aria-busy=${loading}
-    onClick=${() => !loading && void refresh(FIRST_READ_RETRIES)}
+    onClick=${() => !loading && void refresh(FIRST_READ_RETRIES, true)}
   >
     <${Icon} name="refresh" spin=${loading} />
   </button>`

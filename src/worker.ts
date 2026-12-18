@@ -7,20 +7,20 @@ import { toItemDetail } from './detail.ts'
 import { resolveLanguage, setLanguage, t } from './i18n.ts'
 import type { Board, BotGroup, BotItem, ItemDetail } from './protocol.ts'
 import { botAvatars } from './server/avatars.ts'
-import { run } from './server/exec.ts'
+import { run, which } from './server/exec.ts'
 import { storedGroups, type StoredGroup } from './server/groups.ts'
 import { orcaCommand } from './server/orca-cli.ts'
 
 /** Pages of 100, the CLI's maximum; a bot past this many open items is cut short. */
 const PAGE = 100
 const MAX_PAGES = 5
-const PARALLEL = 3
+const PARALLEL = 8
 
 type Runner = (args: string[]) => Promise<string>
 
 // where the CLI is does not change while Orca runs: looked up once, on the first call
 let orcaPath: string | undefined
-const orcaCli: Runner = (args) => run((orcaPath ??= orcaCommand()), args)
+const orcaCli: Runner = (args) => run((orcaPath ??= which(orcaCommand()) ?? orcaCommand()), args)
 
 type Envelope<T> = { ok?: boolean; result?: T; error?: { message?: string } }
 
@@ -126,6 +126,8 @@ export async function loadBoard(
   for (const bot of bots) if (bot.environment) servers[bot.name] = bot.environment
   const items: BotItem[] = []
   const failures: Board['failures'] = []
+  const groupsPromise = groups().catch(() => [])
+  const avatarsPromise = avatars(names).catch(() => ({}))
   for (let at = 0; at < bots.length; at += PARALLEL) {
     await Promise.all(
       bots.slice(at, at + PARALLEL).map(({ name: bot, environment }) =>
@@ -140,14 +142,14 @@ export async function loadBoard(
       )
     )
   }
-  const stored = await groups().catch(() => [])
+  const [stored, resolvedAvatars] = await Promise.all([groupsPromise, avatarsPromise])
   const shown = boardGroups(stored, byId)
   return {
     items: withGroups(items, stored, shown),
     failures,
     loadedAt: Date.now(),
     groups: shown,
-    avatars: await avatars(names).catch(() => ({})),
+    avatars: resolvedAvatars,
     snoozedHere: [],
     servers
   }
@@ -404,6 +406,24 @@ const SNOOZES_KEY = 'snoozes'
 const ANSWERS_KEY = 'answers'
 const STATUS_ITEM = 'needs-you'
 
+/**
+ * Answers a panel's `board.load`: returns the cached board at once on tab switches, refreshing
+ * in the background when stale so `board.changed` updates the panel without blocking it.
+ * Explicit refreshes (`force: true`) or a cold worker wait for `read()`.
+ */
+export function boardOnLoad(
+  latest: Board | null,
+  force: boolean,
+  now: number,
+  freshMs: number,
+  read: () => Promise<Board>,
+  refreshInBackground: () => void
+): Promise<Board> {
+  if (force || !latest) return read()
+  if (now - latest.loadedAt >= freshMs) refreshInBackground()
+  return Promise.resolve(latest)
+}
+
 export default function activate(orca: OrcaWorkerApi): void {
   let latest: Board | null = null
   // as the CLI read it: a snooze removed must not keep the date it put on the item
@@ -491,7 +511,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.commands.register('bot-inbox.open', () => openPanel(orcaCli))
-  orca.panels.handle('board.load', () => (latest && Date.now() - latest.loadedAt < FRESH_MS ? latest : read()))
+  orca.panels.handle('board.load', (request) =>
+    boardOnLoad(latest, request?.force === true, Date.now(), FRESH_MS, read, () => void read().catch(log))
+  )
   orca.panels.handle('item.answer', async ({ number, answers, bot }) => {
     const sent = await answered()
     const result = await answerItem(

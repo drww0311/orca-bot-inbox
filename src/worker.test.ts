@@ -505,3 +505,44 @@ test("a paired server's chat is found on that server and opened here, a Git work
   await openChat(runner, open, 'worker-chat', [], 'build-mac', async () => [])
   assert.deepEqual(opened, ['repo-1::/Users/alice/projects/demo-app'])
 })
+
+test('boardOnLoad returns cached board at once on tab switches and refreshes stale ones in background', async () => {
+  const { boardOnLoad } = await import('./worker')
+  const cached = {
+    items: [item({ number: 1 })],
+    failures: [],
+    loadedAt: 1_000,
+    groups: [],
+    avatars: {},
+    snoozedHere: []
+  }
+  const fresh = { ...cached, loadedAt: 20_000 }
+  let reads = 0
+  let bg = 0
+  const read = async () => {
+    reads++
+    return fresh
+  }
+  const background = () => {
+    bg++
+  }
+
+  // cold worker: waits for read()
+  assert.equal(await boardOnLoad(null, false, 10_000, 15_000, read, background), fresh)
+  assert.equal(reads, 1)
+  assert.equal(bg, 0)
+
+  // fresh cache: returns immediately without background read
+  assert.equal(await boardOnLoad(cached, false, 10_000, 15_000, read, background), cached)
+  assert.equal(reads, 1)
+  assert.equal(bg, 0)
+
+  // stale cache: returns cached immediately and triggers background refresh
+  assert.equal(await boardOnLoad(cached, false, 20_000, 15_000, read, background), cached)
+  assert.equal(reads, 1)
+  assert.equal(bg, 1)
+
+  // explicit force refresh: waits for read()
+  assert.equal(await boardOnLoad(cached, true, 10_000, 15_000, read, background), fresh)
+  assert.equal(reads, 2)
+})
