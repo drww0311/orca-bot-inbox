@@ -37,3 +37,11 @@ test('inline: bold, italics and code, links reduced to their text, no markup pas
     { kind: 'text', text: ' <b>' }
   ])
 })
+
+test('a French question mark stays on the line of its word, and code keeps its spaces', () => {
+  assert.deepEqual(parseInline('Tu crées le jeton ? `a ? b` « oui »'), [
+    { kind: 'text', text: 'Tu crées le jeton\u00a0? ' },
+    { kind: 'code', text: 'a ? b' },
+    { kind: 'text', text: ' «\u00a0oui\u00a0»' }
+  ])
+})

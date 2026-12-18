@@ -279,10 +279,35 @@ test('an overdue English deadline says so, and an English date reads as a French
   assert.equal(dateMention(NOW, 'ship it by Friday'), 'Vendredi')
 })
 
+test('Korean groups, ages and dates', async () => {
+  await inLanguage('ko', () => {
+    assert.deepEqual(
+      groupItems([item({ number: 1, status: 'planned' }), item({ number: 2 })]).map((group) => group.label),
+      ['답변 필요', '예정']
+    )
+    assert.equal(ageLabel(NOW - 10_000, NOW), '1분')
+    assert.equal(ageLabel(NOW - 3 * 3_600_000, NOW), '3시간')
+    assert.equal(whenLabel(NOW - 2 * DAY, NOW), '2일')
+    assert.equal(whenLabel(NOW - 12 * DAY, NOW), '11월 13일')
+    assert.equal(dateMention(NOW, 'merge before Dec 1'), '12월 1일')
+    assert.equal(dateMention(NOW, 'due by Nov 20'), '11월 20일 기한 지남')
+    assert.equal(dateMention(NOW, 'ship it by Friday'), '금요일')
+  })
+})
+
 test('the Language setting wins over the machine, and auto or anything else follows the machine', async () => {
-  const { resolveLanguage, detectLanguage } = await import('./i18n.ts')
+  const { resolveLanguage, detectLanguage, localeLanguage } = await import('./i18n.ts')
   assert.equal(resolveLanguage('fr'), 'fr')
   assert.equal(resolveLanguage('en'), 'en')
+  assert.equal(resolveLanguage('ko'), 'ko')
   assert.equal(resolveLanguage('auto'), detectLanguage())
   assert.equal(resolveLanguage(undefined), detectLanguage())
+  assert.equal(localeLanguage('ko-KR'), 'ko')
+  assert.equal(localeLanguage('ko_KR.UTF-8'), 'ko')
+  assert.equal(localeLanguage('ko.UTF-8'), 'ko')
+  assert.equal(localeLanguage('fr-FR'), 'fr')
+  assert.equal(localeLanguage('fr.UTF-8'), 'fr')
+  assert.equal(localeLanguage('fr@euro'), 'fr')
+  assert.equal(localeLanguage('kok-IN'), 'en')
+  assert.equal(localeLanguage('en-US'), 'en')
 })

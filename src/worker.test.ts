@@ -320,3 +320,229 @@ test('on an English machine the bot gets its answer in English, and the status b
     assert.equal(notificationOf([a, b])?.title, '2 new items need you')
   })
 })
+
+test('on a Korean machine the bot gets its answer in Korean, and the status bar and notifications speak it', async () => {
+  const { answerBody, answerItem, attentionLine, notificationOf, failedLine, withAnswers } = await import('./worker')
+  await inLanguage('ko', async () => {
+    assert.equal(
+      answerBody(62, 'Sentry token', [{ question: '교체할까요?', reply: '네' }]),
+      [
+        '항목 62 「Sentry token」에 대한 소유자의 답변입니다. 봇 받은편지함 패널에서 보냈습니다.',
+        '',
+        '질문: 교체할까요?\n답변: 네',
+        '',
+        '답변에 따라 진행한 뒤 이 채팅에 회신하거나 orca bot item comment 또는 set 명령으로 62번 항목을 업데이트하세요.'
+      ].join('\n')
+    )
+    const waitingBoard = withAnswers(
+      {
+        loadedAt: NOW,
+        failures: [],
+        groups: [],
+        avatars: {},
+        snoozedHere: [],
+        items: [item({ number: 1, bot: '매니저', questionId: 'e1' })]
+      },
+      { '1': { question: 'e1', at: NOW - 60_000 } }
+    )
+    assert.match(waitingBoard.items[0]!.waitsOn!, /^매니저의 내 답변 확인 \(.+ 전송\)$/)
+    assert.match(
+      answerBody(5, 'T', [
+        { question: 'A?', reply: 'x' },
+        { question: 'B?', reply: 'y' }
+      ]),
+      /\n- A\?\n {2}답변: x\n- B\?\n {2}답변: y\n/
+    )
+    const calls: string[][] = []
+    const runner = async (args: string[]) => {
+      calls.push(args)
+      return args[0] === 'bot'
+        ? envelope({
+            item: { status: 'needs_you', title: 'T', owner: { name: '매니저' }, question: { eventId: 'e1' } }
+          })
+        : envelope({ sent: true })
+    }
+    await answerItem(runner, 5, [{ question: 'Q', reply: '네' }])
+    const send = calls.find((args) => args[0] === 'orchestration')!
+    assert.equal(send[send.indexOf('--subject') + 1], '항목 5에 대한 답변')
+    assert.deepEqual(await answerItem(runner, 5, [{ question: 'Q', reply: ' ' }]), {
+      sent: false,
+      reason: '답변을 선택하거나 입력하세요.'
+    })
+    const a = item({ number: 1, bot: '매니저', title: 'Pick' })
+    const b = item({ number: 2, bot: 'QA' })
+    assert.deepEqual(attentionLine([a, b], ['Broken']), {
+      text: 'Bots 2+',
+      tone: 'warning',
+      tooltip: '봇 받은편지함 · 답변이 필요한 항목 2개 · 봇 2개\n읽지 못한 봇: Broken'
+    })
+    assert.equal(attentionLine([a]).tooltip, '봇 받은편지함 · 답변이 필요한 항목 1개')
+    assert.equal(attentionLine([]).tooltip, '봇 받은편지함 · 답변할 항목 없음')
+    assert.equal(failedLine('timeout').tooltip, '봇 받은편지함 · 봇을 읽지 못했습니다 (timeout)')
+    assert.deepEqual(notificationOf([a]), { title: '매니저에게 답변이 필요합니다', body: '1 Pick' })
+    assert.equal(notificationOf([a, b])?.title, '답변할 새 항목 2개')
+  })
+})
+
+test("a paired server's bots are read on that server, this computer's bots here", async () => {
+  const calls: string[][] = []
+  const runner = async (args: string[]) => {
+    calls.push(args)
+    if (args[1] === 'list')
+      return envelope({
+        bots: [{ name: 'Local' }, { name: 'Reviewer', server: { name: 'build-mac', on: 'build-mac' } }],
+        unreachable: []
+      })
+    const bot = args[args.indexOf('--bot') + 1]
+    const remote = args.includes('--environment')
+    // as Orca answers: a server's bot is unknown to the other computer
+    if ((bot === 'Reviewer') !== remote) throw new Error(`No bot named ${bot}`)
+    return envelope({ items: [{ number: bot === 'Reviewer' ? 76 : 3, status: 'needs_you', title: 'T', createdAt: 1 }] })
+  }
+  const board = await loadBoard(
+    runner,
+    async () => ({}),
+    async () => []
+  )
+  assert.deepEqual(board.failures, [])
+  assert.deepEqual(
+    board.items.map((row) => [row.bot, row.number]),
+    [
+      ['Local', 3],
+      ['Reviewer', 76]
+    ]
+  )
+  assert.deepEqual(board.servers, { Reviewer: 'build-mac' })
+  const list = calls.find((args) => args.includes('Reviewer'))!
+  assert.deepEqual(list.slice(-3), ['--environment', 'build-mac', '--json'])
+  assert.ok(!calls.find((args) => args.includes('Local'))!.includes('--environment'))
+  assert.ok(!calls[0]!.includes('--environment'))
+})
+
+test('an item, a chat or a bot of the last read names the server to ask', async () => {
+  const { environmentOf } = await import('./worker')
+  const board = {
+    loadedAt: NOW,
+    failures: [],
+    avatars: {},
+    snoozedHere: [],
+    groups: [],
+    servers: { Reviewer: 'build-mac' },
+    items: [
+      item({ number: 76, bot: 'Reviewer', chatId: 'chat-mac' }),
+      item({ number: 3, bot: 'Local', chatId: 'chat-here' })
+    ]
+  }
+  assert.equal(environmentOf(board, { number: 76 }), 'build-mac')
+  assert.equal(environmentOf(board, { number: 3 }), null)
+  assert.equal(environmentOf(board, { chatId: 'chat-mac' }), 'build-mac')
+  assert.equal(environmentOf(board, { chatId: 'chat-here' }), null)
+  // the panel's bot name wins over a number two servers could share
+  assert.equal(environmentOf(board, { bot: 'Reviewer', number: 3 }), 'build-mac')
+  assert.equal(environmentOf(board, { number: 999 }), null)
+  assert.equal(environmentOf(null, { number: 76 }), null)
+})
+
+test("an item of a paired server's bot is shown and answered on that server", async () => {
+  const { answerItem, showItem } = await import('./worker')
+  const calls: string[][] = []
+  const runner = async (args: string[]) => {
+    calls.push(args)
+    if (args[0] === 'bot')
+      return envelope({
+        item: { number: 76, status: 'needs_you', title: 'T', owner: { name: 'Reviewer' }, question: { eventId: 'e7' } }
+      })
+    return envelope({ sent: true })
+  }
+  await showItem(runner, 76, 'build-mac')
+  assert.deepEqual(calls[0], ['bot', 'item', 'show', '76', '--environment', 'build-mac', '--json'])
+  calls.length = 0
+  assert.deepEqual(await answerItem(runner, 76, [{ question: 'Q', reply: 'Oui' }], null, 'build-mac'), {
+    sent: true,
+    question: 'e7'
+  })
+  assert.deepEqual(calls[0], ['bot', 'item', 'show', '76', '--environment', 'build-mac', '--json'])
+  const send = calls.find((args) => args[0] === 'orchestration')!
+  assert.equal(send[send.indexOf('--to') + 1], 'bot:Reviewer')
+  assert.deepEqual(send.slice(-3), ['--environment', 'build-mac', '--json'])
+  // this computer's bot: no --environment, as before
+  calls.length = 0
+  await answerItem(runner, 76, [{ question: 'Q', reply: 'Oui' }])
+  assert.ok(calls.every((args) => !args.includes('--environment')))
+})
+
+test("a paired server's chat is found on that server and opened here, a Git worktree by this Orca's id for it", async () => {
+  const calls: string[][] = []
+  const runner = async (args: string[]) => {
+    calls.push(args)
+    return envelope({
+      agents: [
+        { orcaSessionId: 'bot-chat', worktreeId: 'folder:4034f436' },
+        { orcaSessionId: 'worker-chat', worktreeId: 'repo-1::/Users/alice/projects/demo-app' }
+      ]
+    })
+  }
+  const opened: string[] = []
+  const open = async (id: string) => void opened.push(id)
+  const list = async () => [
+    {
+      id: 'identity:local|repo-9::/Users/alice/projects/demo-app',
+      path: '/Users/alice/projects/demo-app',
+      hostId: 'local'
+    },
+    {
+      id: 'identity:runtime:470a|repo-1::/Users/alice/projects/demo-app',
+      path: '/Users/alice/projects/demo-app',
+      hostId: 'runtime:470a'
+    }
+  ]
+  assert.deepEqual(await openChat(runner, open, 'bot-chat', [], 'build-mac', list), { opened: true })
+  assert.deepEqual(calls[0], ['agent', 'list', '--environment', 'build-mac', '--json'])
+  assert.deepEqual(await openChat(runner, open, 'worker-chat', [], 'build-mac', list), { opened: true })
+  assert.deepEqual(opened, ['folder:4034f436', 'identity:runtime:470a|repo-1::/Users/alice/projects/demo-app'])
+  // a worktree this Orca does not list is tried by the server's own id
+  opened.length = 0
+  await openChat(runner, open, 'worker-chat', [], 'build-mac', async () => [])
+  assert.deepEqual(opened, ['repo-1::/Users/alice/projects/demo-app'])
+})
+
+test('boardOnLoad returns cached board at once on tab switches and refreshes stale ones in background', async () => {
+  const { boardOnLoad } = await import('./worker')
+  const cached = {
+    items: [item({ number: 1 })],
+    failures: [],
+    loadedAt: 1_000,
+    groups: [],
+    avatars: {},
+    snoozedHere: []
+  }
+  const fresh = { ...cached, loadedAt: 20_000 }
+  let reads = 0
+  let bg = 0
+  const read = async () => {
+    reads++
+    return fresh
+  }
+  const background = () => {
+    bg++
+  }
+
+  // cold worker: waits for read()
+  assert.equal(await boardOnLoad(null, false, 10_000, 15_000, read, background), fresh)
+  assert.equal(reads, 1)
+  assert.equal(bg, 0)
+
+  // fresh cache: returns immediately without background read
+  assert.equal(await boardOnLoad(cached, false, 10_000, 15_000, read, background), cached)
+  assert.equal(reads, 1)
+  assert.equal(bg, 0)
+
+  // stale cache: returns cached immediately and triggers background refresh
+  assert.equal(await boardOnLoad(cached, false, 20_000, 15_000, read, background), cached)
+  assert.equal(reads, 1)
+  assert.equal(bg, 1)
+
+  // explicit force refresh: waits for read()
+  assert.equal(await boardOnLoad(cached, true, 10_000, 15_000, read, background), fresh)
+  assert.equal(reads, 2)
+})

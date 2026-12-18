@@ -79,21 +79,23 @@ export type Board = {
   avatars: Record<string, string>
   /** Items this panel set aside, which it can bring back; one set aside in Orca is only shown. */
   snoozedHere: number[]
+  /** The paired Orca server each bot of another computer lives on, by bot name; this computer's bots are left out. */
+  servers?: Record<string, string>
 }
 
 declare module 'orca' {
   interface PluginRequests {
     /** Every open item of every bot on this computer, read through the `orca` CLI. */
-    'board.load': { output: Board }
+    'board.load': { input: { force?: boolean } | undefined; output: Board }
     /** One item's full content, as `orca bot item show` gives it. */
-    'item.show': { input: { number: number }; output: ItemDetail }
+    'item.show': { input: { number: number; bot?: string }; output: ItemDetail }
     /** Shows the bot's workspace holding this chat, where the person answers. */
-    'chat.open': { input: { chatId: string }; output: { opened: boolean; reason?: string } }
+    'chat.open': { input: { chatId: string; bot?: string }; output: { opened: boolean; reason?: string } }
     /** Unfolds one item in every open panel: what a command or `orca plugin dev request` uses to show it. */
     'item.focus': { input: FocusRequest; output: { posted: boolean } }
     /** Sends the person's answers into the chat that owns the item, once the item still waits on them. */
     'item.answer': {
-      input: { number: number; answers: { question: string; reply: string }[] }
+      input: { number: number; answers: { question: string; reply: string }[]; bot?: string }
       output: { sent: boolean; reason?: string }
     }
     /** Sets an item aside until a time, or brings it back with null; kept in the plugin's own store. */

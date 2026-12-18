@@ -12,20 +12,25 @@ export type Block =
 
 const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(__[^_]+__)|(\*[^*\s][^*]*\*)|(\[[^\]]+\]\([^)]+\))/g
 
+/** French puts a space before ? ! : ; and », which must not let the mark wrap alone onto the next line. */
+function keepMarksAttached(text: string): string {
+  return text.replace(/ (?=[?!:;»])/g, '\u00a0').replace(/« /g, '«\u00a0')
+}
+
 /** Bold, italics and code; a link keeps its text, since the panel opens nothing outside Orca. */
 export function parseInline(text: string): Inline[] {
   const parts: Inline[] = []
   let at = 0
   for (const match of text.matchAll(INLINE)) {
-    if (match.index! > at) parts.push({ kind: 'text', text: text.slice(at, match.index) })
+    if (match.index! > at) parts.push({ kind: 'text', text: keepMarksAttached(text.slice(at, match.index)) })
     const token = match[0]
     if (match[1]) parts.push({ kind: 'code', text: token.slice(1, -1) })
-    else if (match[2] || match[3]) parts.push({ kind: 'strong', text: token.slice(2, -2) })
-    else if (match[4]) parts.push({ kind: 'em', text: token.slice(1, -1) })
-    else parts.push({ kind: 'text', text: token.replace(/^\[([^\]]+)\].*$/, '$1') })
+    else if (match[2] || match[3]) parts.push({ kind: 'strong', text: keepMarksAttached(token.slice(2, -2)) })
+    else if (match[4]) parts.push({ kind: 'em', text: keepMarksAttached(token.slice(1, -1)) })
+    else parts.push({ kind: 'text', text: keepMarksAttached(token.replace(/^\[([^\]]+)\].*$/, '$1')) })
     at = match.index! + token.length
   }
-  if (at < text.length) parts.push({ kind: 'text', text: text.slice(at) })
+  if (at < text.length) parts.push({ kind: 'text', text: keepMarksAttached(text.slice(at)) })
   return parts
 }
 

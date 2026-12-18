@@ -118,24 +118,48 @@ li.expanded .item .title { font-size: 13px; font-weight: 600; }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--waiting); flex: none; }
 .dot.needs_you { background: var(--needs); }
 .dot.in_progress { background: var(--progress); }
-.ask-block { display: flex; flex-direction: column; gap: 8px; padding: 11px 12px 10px; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, #000 32%, var(--surface)); }
-.q { margin: 0; font-size: 14.5px; font-weight: 600; line-height: 1.35; letter-spacing: -.005em; overflow-wrap: anywhere; }
+.ask-block { display: flex; flex-direction: column; gap: 6px; }
+.q { margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 .q.waits { font-size: 13px; font-weight: 500; }
 .q-n { color: var(--muted-fg); font-weight: 500; margin-right: 5px; }
-.replies { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 0; list-style: none; }
-.replies li { display: grid; grid-template-columns: 18px auto 1fr; align-items: baseline; column-gap: 8px; padding: 2px 0; font-size: 12.5px; }
-.replies .k { color: var(--muted-fg); font-size: 11px; }
-.replies li.recommended { font-weight: 600; }
-.replies li:has(.reply) { display: block; padding: 0; }
-.reply { display: grid; grid-template-columns: 18px auto 1fr; align-items: baseline; column-gap: 8px; width: calc(100% + 12px); margin: 0 -6px; padding: 4px 6px; border: 1px solid transparent; border-radius: 6px; background: none; text-align: left; font-size: 12.5px; font-weight: inherit; cursor: pointer; }
-.reply:hover { background: var(--hover); }
-.reply.chosen { border-color: var(--input); background: var(--hover); }
-.reply:focus-visible, .own:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+/* the replies sit in one tinted card under the question, as Orca draws an open question: the suggested row first, on the item's own surface */
+.replies { display: flex; flex-direction: column; margin: 0; padding: 8px; list-style: none; border: 1px solid var(--border); border-radius: 10px; background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.replies li { display: block; padding: 0; font-size: 13px; }
+.reply { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; margin: 0; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--fg); text-align: left; font-size: 13px; line-height: 19px; font-weight: inherit; cursor: pointer; }
+.replies li.recommended .reply { background: var(--muted); }
+.reply.static { cursor: default; }
+.reply:not(.static):not(:disabled):hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.replies li.recommended .reply:not(.static):not(:disabled):hover { background: color-mix(in srgb, var(--muted) 70%, transparent); }
+.reply:disabled { cursor: default; }
+.reply.chosen { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.reply .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.star, .picked { display: inline-flex; flex: none; color: var(--needs); }
+.star svg { fill: currentColor; }
+.k { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 18px; height: 18px; padding: 0 4px; border: 1px solid transparent; border-radius: 4px; color: var(--muted-fg); font-size: 10.5px; line-height: 1; }
+.k.key { border-color: var(--border); }
+.reply:focus-visible, .own:focus-visible, .enter:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.other .reply { cursor: text; }
+.other .reply:focus-within { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.enter { display: inline-flex; flex: none; padding: 0; border: 0; border-radius: 4px; background: none; cursor: pointer; }
+.answered-line { margin: 0 -8px; }
+.answered-line + .answered-line { margin-top: -8px; }
+/* an answered question folds to one muted line: its words, then the reply, and Change on hover */
+.answered { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; margin: 0; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--muted-fg); font-size: 12.5px; text-align: left; }
+button.answered { cursor: pointer; }
+button.answered:hover, button.answered:focus-visible { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+button.answered:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.answered svg { flex: none; color: var(--success); }
+.aq { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-weight: 500; }
+.change { flex: none; font-size: 11px; color: var(--muted-fg); opacity: 0; }
+button.answered:hover .change, button.answered:focus-visible .change { opacity: 1; }
+.upcoming { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--muted-fg); }
+.pending { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 12px; color: var(--muted-fg); }
 .own { width: 100%; height: 28px; padding: 0 9px; border: 1px solid var(--input); border-radius: 6px; background: transparent; color: var(--fg); font: inherit; font-size: 12px; }
+.own.inline { flex: 1; min-width: 0; height: 34px; padding: 0; border: 0; font-size: 13px; outline: none; }
 .own::placeholder { color: var(--muted-fg); }
 .answer:disabled { opacity: .45; cursor: default; }
 .sent { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--success); }
-.replies .tag { color: var(--needs); font-size: 11px; font-weight: 500; }
 
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .free { margin: 0; font-size: 11px; }
@@ -198,6 +222,13 @@ li.expanded .item:focus-visible { outline-offset: -2px; border-radius: 8px 8px 0
 li.triage { border-radius: 8px; }
 /* hover actions sit over the end of the row, as in Gmail or Linear: the row never changes height */
 /* hover actions take the trailing column's place, never the title's: the title always stops before it (Primer's trailing actions) */
+/* an unfolded card's own actions sit in its corner, beside its age, where the folded row shows them on hover */
+.cardbar { position: absolute; top: 5px; right: 6px; display: flex; align-items: center; gap: 2px; }
+li.expanded .item .side { margin-right: 56px; }
+.icon-button.on { color: var(--fg); }
+.icon-button.static { cursor: default; }
+.menu.end { left: auto; right: 0; }
+.menu button span { white-space: nowrap; }
 .quickbar { position: absolute; top: 6px; right: 6px; width: 62px; display: flex; justify-content: flex-end; align-items: center; gap: 2px; background: var(--hover-solid); opacity: 0; pointer-events: none; }
 li.triage:hover .quickbar, li.triage:focus-within .quickbar, li.triage.selected .quickbar, .quickbar.active { opacity: 1; pointer-events: auto; }
 li.triage:hover .item, li.triage:focus-within .item, li.triage.selected .item { background: var(--hover-solid); }
@@ -225,8 +256,20 @@ kbd { font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 0 4px;
 .keys dt { white-space: nowrap; }
 .keys dd { margin: 0; color: var(--muted-fg); }
 .prs { display: flex; flex-direction: column; gap: 2px; max-width: calc(62ch + 12px); margin: 0 -6px; font-size: 12px; }
-.pr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 8px; width: 100%; padding: 5px 6px; border: 0; border-radius: 6px; background: none; color: var(--fg); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.pr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto 12px; align-items: center; gap: 8px; width: 100%; padding: 5px 6px; border: 0; border-radius: 6px; background: none; color: var(--fg); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .pr:hover { background: var(--muted); }
 .pr:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .pr .muted { font-size: 11px; }
+.pr-title.muted { font-size: 12px; }
+.prs-head { margin: 0 0 2px; padding: 0 6px; font-size: 11px; font-weight: 600; color: var(--muted-fg); }
+/* a state glyph in GitHub's colors: open green, merged purple, closed red, draft and unread grey */
+.pr-state { display: inline-flex; color: var(--muted-fg); }
+.pr-state.open { color: var(--success); }
+.pr-state.merged { color: #a371f7; }
+.pr-state.closed { color: var(--destructive); }
+:root.light .pr-state.merged { color: #8250df; }
+.pr-ci { display: inline-flex; }
+.pr-ci.success { color: var(--success); }
+.pr-ci.failure { color: var(--destructive); }
+.prs-more { align-self: flex-start; margin: 2px 6px 0; }
 `

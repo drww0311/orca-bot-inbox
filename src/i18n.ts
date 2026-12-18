@@ -1,8 +1,8 @@
-// Every string the plugin shows or sends, in English and French. The worker and the panel both read
+// Every string the plugin shows or sends, in English, French and Korean. The worker and the panel both read
 // it, so it imports nothing: the panel loads modules without an extension, the worker with `.ts`.
 import type { ItemStatus } from './protocol'
 
-export type Language = 'en' | 'fr'
+export type Language = 'en' | 'fr' | 'ko'
 
 type Host = {
   document?: unknown
@@ -10,7 +10,7 @@ type Host = {
   process?: { env?: Record<string, string | undefined> }
 }
 
-/** The machine's language: the panel asks its page, the worker its runtime, then `LANG`. French or English. */
+/** The machine's language: the panel asks its page, the worker its runtime, then `LANG`. */
 export function detectLanguage(): Language {
   const host = globalThis as Host
   let locale = ''
@@ -23,7 +23,12 @@ export function detectLanguage(): Language {
     }
     if (!locale || locale === 'und') locale = host.process?.env?.LANG ?? ''
   }
-  return locale.toLowerCase().startsWith('fr') ? 'fr' : 'en'
+  return localeLanguage(locale)
+}
+
+export function localeLanguage(locale: string): Language {
+  const tag = locale.toLowerCase().split(/[-_.@]/)[0]
+  return tag === 'ko' || tag === 'fr' ? tag : 'en'
 }
 
 let current: Language = detectLanguage()
@@ -32,7 +37,7 @@ export const language = (): Language => current
 
 /** The language the person picked in the plugin's settings, or the machine's when they left it on auto. */
 export function resolveLanguage(setting: unknown): Language {
-  return setting === 'en' || setting === 'fr' ? setting : detectLanguage()
+  return setting === 'en' || setting === 'fr' || setting === 'ko' ? setting : detectLanguage()
 }
 
 /** Set from the plugin's Language setting, and by tests so they do not depend on the machine. */
@@ -149,6 +154,11 @@ const en = {
     inGroup: (bot: string, group: string) => `${bot} in ${group}`,
     openGroupChat: (group: string) => `Open the ${group} conversation`,
     linkedPrs: 'Linked pull requests',
+    prsHead: 'Pull requests',
+    prsIn: (repo: string) => `Pull requests · ${repo}`,
+    prNumber: (number: number) => `PR #${number}`,
+    prNotRead: 'not read yet',
+    morePrs: (count: number) => `${count} more pull request${count > 1 ? 's' : ''}`,
     openPr: (ref: string, state: string | null) => `Open pull request ${ref} on GitHub${state ? `, ${state}` : ''}`,
     snoozedBringBack: (day: string) => `Snoozed until ${day} · Bring back`,
     snoozedInOrca: (day: string) => `Snoozed in Orca until ${day}`,
@@ -173,11 +183,11 @@ const en = {
     botAsks: 'What the bot asks you',
     itemStands: 'Where the item stands',
     suggested: 'Suggested answers',
-    recommended: 'recommended',
+    recommended: 'Suggested',
     moreReplies: (count: number) => `+ ${count} more ${plural(count, 'answer', 'answers')} in the chat`,
-    ownAnswer: 'Or your own answer',
+    ownAnswer: 'Other: your own answer',
     yourAnswer: 'Your answer',
-    writeOwn: 'Or write your answer…',
+    writeOwn: 'Other…',
     write: 'Write your answer…',
     freeAnswer: 'Free answer, in the chat',
     moreQuestions: (count: number) => `+ ${count} more ${plural(count, 'question', 'questions')} in the chat`,
@@ -193,6 +203,12 @@ const en = {
     undoTitle: (reply: string) => `Undo sending "${reply}" (4s)`,
     undoLabel: (reply: string) => `Undo sending ${reply}`,
     undo: 'Undo',
+    change: 'Change',
+    answersLeave: 'Your answers leave in a few seconds',
+    sendNow: 'Send now',
+    sendAgain: 'Send again',
+    answeredMark: '(answered)',
+    answerLeaves: (reply: string) => `"${reply}" leaves in a few seconds`,
     sendingNow: 'Sending',
     sentShort: (bot: string) => `Sent to ${bot}`,
     replyTip: (reply: string, bot: string) => `Reply "${reply}" to ${bot}`,
@@ -219,6 +235,7 @@ const en = {
     keys: {
       move: 'next, previous item',
       send: 'send the recommended answer',
+      pick: 'answer the open question',
       fold: 'expand, collapse',
       snooze: 'snooze until tomorrow, 9 AM',
       chat: "open the bot's chat",
@@ -334,6 +351,11 @@ const fr: Strings = {
     inGroup: (bot, group) => `${bot} dans ${group}`,
     openGroupChat: (group) => `Ouvrir la conversation de ${group}`,
     linkedPrs: 'Pull requests liées',
+    prsHead: 'Pull requests',
+    prsIn: (repo) => `Pull requests · ${repo}`,
+    prNumber: (number) => `PR #${number}`,
+    prNotRead: 'pas encore lue',
+    morePrs: (count) => `${count} autre${count > 1 ? 's' : ''} PR`,
     openPr: (ref, state) => `Ouvrir sur GitHub la PR ${ref}${state ? `, ${state}` : ''}`,
     snoozedBringBack: (day) => `Reportée au ${day} · Remettre`,
     snoozedInOrca: (day) => `Reportée dans Orca au ${day}`,
@@ -358,11 +380,11 @@ const fr: Strings = {
     botAsks: 'Ce que le bot te demande',
     itemStands: 'Où en est la carte',
     suggested: 'Réponses proposées',
-    recommended: 'conseillé',
+    recommended: 'Suggérée',
     moreReplies: (count) => `+ ${count} autres réponses dans le chat`,
-    ownAnswer: 'Ou ta propre réponse',
+    ownAnswer: 'Autre : ta propre réponse',
     yourAnswer: 'Ta réponse',
-    writeOwn: 'Ou écris ta réponse…',
+    writeOwn: 'Autre…',
     write: 'Écris ta réponse…',
     freeAnswer: 'Réponse libre, dans le chat',
     moreQuestions: (count) => `+ ${count} autres questions dans le chat`,
@@ -378,6 +400,12 @@ const fr: Strings = {
     undoTitle: (reply) => `Annuler l'envoi de « ${reply} » (4 s)`,
     undoLabel: (reply) => `Annuler l'envoi de ${reply}`,
     undo: 'Annuler',
+    change: 'Changer',
+    answersLeave: 'Tes réponses partent dans quelques secondes',
+    sendNow: 'Envoyer maintenant',
+    sendAgain: 'Renvoyer',
+    answeredMark: '(répondu)',
+    answerLeaves: (reply) => `« ${reply} » part dans quelques secondes`,
     sendingNow: 'Envoi en cours',
     sentShort: (bot) => `Envoyée à ${bot}`,
     replyTip: (reply, bot) => `Répondre « ${reply} » à ${bot}`,
@@ -403,6 +431,7 @@ const fr: Strings = {
     keys: {
       move: 'carte suivante, précédente',
       send: 'envoyer la réponse conseillée',
+      pick: 'répondre à la question ouverte',
       fold: 'déplier, replier',
       snooze: 'reporter à demain, 9 h',
       chat: 'ouvrir le chat du bot',
@@ -411,5 +440,194 @@ const fr: Strings = {
   }
 }
 
+const koDate = (at: number, options: Intl.DateTimeFormatOptions) => new Date(at).toLocaleDateString('ko-KR', options)
+const koShortDate = (at: number) => koDate(at, { month: 'long', day: 'numeric' })
+const koDay = (at: number) => koDate(at, { month: 'long', day: 'numeric', weekday: 'short' })
+
+const ko: Strings = {
+  locale: 'ko-KR',
+  status: {
+    needs_you: '답변 필요',
+    in_progress: '진행 중',
+    waiting: '대기 중',
+    planned: '예정',
+    done: '완료',
+    canceled: '취소됨'
+  },
+  snoozedGroup: '나중에 보기',
+
+  age: (count, unit) => `${count}${{ minute: '분', hour: '시간', day: '일' }[unit]}`,
+  shortDate: koShortDate,
+  dayLabel: koDay,
+  time: (at) => new Date(at).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' }),
+
+  deadlineOn: (_token, at) => koShortDate(at),
+  overdueSince: (_token, at) => `${koShortDate(at)} 기한 지남`,
+  dueToday: '오늘',
+  relativeDay: (day) =>
+    typeof day === 'number'
+      ? ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일'][day]!
+      : { today: '오늘', tonight: '오늘 밤', tomorrow: '내일' }[day],
+
+  needYou: (count) => `답변이 필요한 항목 ${count}개`,
+  acrossBots: (count) => ` · 봇 ${count}개`,
+  forBot: (bot, text) => `${bot} · ${text}`,
+  oldestFor: (age) => `가장 오래 기다린 항목은 ${age}째 대기 중입니다.`,
+  oldestSince: (date) => `가장 오래된 항목은 ${date}부터 대기 중입니다.`,
+  waitsOn: (note) => `기다리는 내용: ${note}`,
+  more: (hidden) => `${hidden}개 더 보기`,
+  pr: {
+    failing: '검사 실패',
+    running: '검사 중',
+    passed: '검사 통과',
+    open: '열림',
+    draft: '초안',
+    merged: '병합됨',
+    closed: '닫힘'
+  },
+  snooze: {
+    tomorrow: '내일',
+    monday: '월요일',
+    week: '일주일 뒤',
+    name: (day) => `${koDay(day)} 오전 9시까지 미루기`,
+    when: (day) => `${koDay(day)} 오전 9시`
+  },
+
+  cutAt: (count) => `${count}개까지만 표시`,
+  answerBody: (number, title, answers) =>
+    [
+      `항목 ${number} 「${title}」에 대한 소유자의 답변입니다. 봇 받은편지함 패널에서 보냈습니다.`,
+      '',
+      ...answers.map((answer) =>
+        answers.length > 1
+          ? `- ${answer.question}\n  답변: ${answer.reply}`
+          : `질문: ${answer.question}\n답변: ${answer.reply}`
+      ),
+      '',
+      `답변에 따라 진행한 뒤 이 채팅에 회신하거나 orca bot item comment 또는 set 명령으로 ${number}번 항목을 업데이트하세요.`
+    ].join('\n'),
+  answerSubject: (number) => `항목 ${number}에 대한 답변`,
+  pickAnAnswer: '답변을 선택하거나 입력하세요.',
+  noLongerNeedsYou: '이 항목에는 더 이상 답변이 필요하지 않습니다.',
+  alreadyAnswered: (bot) => `이미 답변을 보냈습니다. 아직 ${bot}에서 읽지 않았습니다.`,
+  chatGone: 'Orca에서 채팅이 더 이상 열려 있지 않습니다.',
+  readingYourAnswer: (bot, time) => `${bot}의 내 답변 확인 (${time} 전송)`,
+  unreadable: (bots) => (bots.length === 1 ? `읽지 못한 봇: ${bots[0]}` : `읽지 못한 봇 ${bots.length}개`),
+  tooltipNothing: (missing) => `봇 받은편지함 · 답변할 항목 없음${missing}`,
+  tooltipWaiting: (cards, bots, missing) => `봇 받은편지함 · ${cards}${bots}${missing}`,
+  tooltipFailed: (reason) => `봇 받은편지함 · 봇을 읽지 못했습니다 (${reason})`,
+  notifyOne: (bot) => `${bot}에게 답변이 필요합니다`,
+  notifyMany: (count) => `답변할 새 항목 ${count}개`,
+
+  fields: { title: '제목', description: '설명', doneMeans: '완료 기준', status: '상태' },
+  movedAfterAnswer: (to) => `답변 후 상태 변경 · ${to}`,
+  moved: (to) => `상태 변경 · ${to}`,
+  created: '항목 생성',
+  editedFields: (fields) => `수정한 필드: ${fields}`,
+  edited: '수정됨',
+
+  panel: {
+    title: '봇 받은편지함',
+    filterByBot: '봇 또는 그룹으로 필터링',
+    all: '전체',
+    botTitle: (bot, needsYou, open) => `${bot} · ${needsYou ? `답변 필요 ${needsYou}개 · ` : ''}열린 항목 ${open}개`,
+    botLabel: (bot, needsYou) => `${bot}${needsYou ? ` · 답변 필요 ${needsYou}개` : ''}`,
+    groupTitle: (group, members, needsYou, open) =>
+      `${group} · ${members.join(', ')}\n${needsYou ? `답변 필요 ${needsYou}개 · ` : ''}열린 항목 ${open}개`,
+    groupLabel: (group, members, needsYou) =>
+      `${group} 그룹: ${members.join(', ')}${needsYou ? ` · 답변 필요 ${needsYou}개` : ''}`,
+    inGroup: (bot, group) => `${bot} (${group})`,
+    openGroupChat: (group) => `${group} 그룹 대화 열기`,
+    linkedPrs: '연결된 풀 리퀘스트',
+    prsHead: '풀 리퀘스트',
+    prsIn: (repo) => `풀 리퀘스트 · ${repo}`,
+    prNumber: (number) => `PR #${number}`,
+    prNotRead: '아직 읽지 않음',
+    morePrs: (count) => `풀 리퀘스트 ${count}개 더`,
+    openPr: (ref, state) => `GitHub에서 ${ref} 열기${state ? ` · ${state}` : ''}`,
+    snoozedBringBack: (day) => `${day}까지 미룸 · 지금 보기`,
+    snoozedInOrca: (day) => `Orca에서 ${day}까지 미룸`,
+    snoozedUntil: (day) => `${day}까지 미룸`,
+    snooze: '미루기',
+    snoozeMenu: '다시 표시할 시간',
+    waitLine: {
+      needsYou: '답변 필요',
+      answered: '내 답변을 아직 읽지 않음',
+      waiting: '대기 중',
+      working: '작업 중',
+      planned: '작업 예정'
+    },
+    notSent: '답변을 보내지 못했습니다.',
+    send: (reply) => (reply ? `「${reply}」 보내기` : '답변 보내기'),
+    sending: '전송 중…',
+    openChatOf: (bot) => `${bot} 채팅 열기`,
+    openChat: '채팅 열기',
+    sentTo: (bot) => `${bot}에게 답변을 보냈습니다. 봇이 항목을 이어서 처리합니다.`,
+    loadingItem: '항목 읽는 중',
+    unreadableContent: (reason) => `항목을 읽지 못했습니다 · ${reason}`,
+    botAsks: '봇의 질문',
+    itemStands: '항목 현황',
+    suggested: '제안된 답변',
+    recommended: '추천',
+    moreReplies: (count) => `채팅에 답변 ${count}개 더 있음`,
+    ownAnswer: '기타: 직접 입력',
+    yourAnswer: '내 답변',
+    writeOwn: '기타…',
+    write: '답변을 입력하세요…',
+    freeAnswer: '채팅에서 자유롭게 답변하세요.',
+    moreQuestions: (count) => `채팅에 질문 ${count}개 더 있음`,
+    showLess: '접기',
+    readMore: '더 읽기',
+    details: '세부 정보',
+    history: '기록',
+    older: (count) => `이전 기록 ${count}개 보기`,
+    you: '나',
+    newSince: '지난 방문 이후 새 요청',
+    newPrefix: '새 항목, ',
+    prOf: (ref, label) => `${ref} · ${label}`,
+    undoTitle: (reply) => `「${reply}」 전송 취소 (4초)`,
+    undoLabel: (reply) => `「${reply}」 전송 취소`,
+    undo: '취소',
+    change: '바꾸기',
+    answersLeave: '몇 초 뒤 답변이 전송됩니다.',
+    sendNow: '지금 보내기',
+    sendAgain: '다시 보내기',
+    answeredMark: '(답변함)',
+    answerLeaves: (reply) => `「${reply}」 답변이 몇 초 뒤 전송됩니다.`,
+    sendingNow: '전송 중',
+    sentShort: (bot) => `${bot}에게 전송됨`,
+    replyTip: (reply, bot) => `${bot}에게 「${reply}」 답장하기`,
+    replyLabel: (reply, bot) => `${bot}에게 「${reply}」 답장하기`,
+    snoozeTomorrowKey: '내일 오전 9시까지 미루기 (R)',
+    snoozeTomorrow: '내일 오전 9시까지 미루기',
+    quickSent: (reply, bot, number, group) =>
+      `${bot}에게 「${reply}」 답변을 보냈습니다. ${number}번 항목이 「${group}」 상태로 이동합니다.`,
+    chatNotOpened: '채팅을 열지 못했습니다.',
+    refresh: '새로 고침',
+    readFailed: '항목을 읽지 못했습니다.',
+    reading: '항목을 읽는 중…',
+    cannotRead: '읽기 실패',
+    nothingFor: (bot) => `${bot}에 답변할 항목이 없습니다`,
+    nothing: '답변할 항목이 없습니다',
+    unread: (count) => `읽지 않음 ${count}개`,
+    carryOn: '봇이 다음 요청을 보내면 여기에 표시됩니다.',
+    partial: '일부 봇을 읽지 못했습니다.',
+    failure: (bot, reason) => `${bot} · ${reason}`,
+    refreshFailed: '최근 갱신 실패',
+    noneFiltered: '필터에 맞는 항목이 없습니다',
+    pickOther: '다른 봇을 선택하세요.',
+    keysTitle: '키보드 단축키',
+    keys: {
+      move: '다음 또는 이전 항목',
+      send: '추천 답변 보내기',
+      pick: '열린 질문에 답하기',
+      fold: '펼치기 또는 접기',
+      snooze: '내일 오전 9시까지 미루기',
+      chat: '봇 채팅 열기',
+      help: '도움말 표시 또는 숨기기'
+    }
+  }
+}
+
 /** The strings of the language in use, read at each call so a test can switch it. */
-export const t = (): Strings => (current === 'fr' ? fr : en)
+export const t = (): Strings => ({ en, fr, ko })[current]

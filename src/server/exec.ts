@@ -19,7 +19,7 @@ const isRegularFile = (filePath: string): boolean => {
   }
 }
 
-function readEnv(env: NodeJS.ProcessEnv, name: string, platform: NodeJS.Platform): string {
+export function readEnv(env: NodeJS.ProcessEnv, name: string, platform: NodeJS.Platform): string {
   if (platform !== 'win32') return env[name] ?? ''
   const target = name.toLowerCase()
   const key = Object.keys(env).find((entry) => entry.toLowerCase() === target)
